@@ -741,3 +741,9 @@ branch is uncommitted, per instruction.
   `.agent/PROGRESS.md` -> `docs/HISTORY.md`. `.agent/VALIDATION.md` was
   merged into `AGENTS.md`.
 - No code changes.
+
+## README rewrite (2026-12-01)
+
+- README.md restructured after the layout of the fivefilters-full-text-rss-docker README: centered header with badges and screenshot, features, quick start, usage, limitations, build from source, contributing, license.
+- Docs only; no code changes, so no cargo checks were run. The release/download badges and the `sinclicker.exe` release asset link were not checked in a browser.
+
