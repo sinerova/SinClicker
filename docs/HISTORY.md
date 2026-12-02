@@ -747,3 +747,22 @@ branch is uncommitted, per instruction.
 - README.md restructured after the layout of the fivefilters-full-text-rss-docker README: centered header with badges and screenshot, features, quick start, usage, limitations, build from source, contributing, license.
 - Docs only; no code changes, so no cargo checks were run. The release/download badges and the `sinclicker.exe` release asset link were not checked in a browser.
 
+
+## Release profile: smaller binary (2026-12-02)
+
+- Asked for "100x faster, half the code gone". Neither is available: the
+  scheduler already hits the CPS cap (see Milestone 10 audit) and every module
+  is a stated requirement. Did the safe part: a size-favoring release profile.
+- `Cargo.toml` only: `lto = "fat"`, `codegen-units = 1`, `opt-level = "s"`.
+  `panic` left at unwind so join failures are still logged, not aborted.
+- Release exe (same machine): 13,050,880 B -> 11,327,488 (LTO+cgu1) ->
+  9,526,272 (+`s`, chosen) / 8,806,912 (`z`, rejected: -0.7 MB more, worst for
+  the software renderer). Net -27%.
+- Working set 23.5 -> 22.7 MB, private 5.3 -> 5.4 MB (3 launches each, 4 s
+  after start). Release build takes ~1 min instead of ~19 s.
+- Checks: `cargo fmt --check`, `clippy -D warnings`, `cargo test` and
+  `cargo test --release` (39 unit + integration, incl. live wake probes),
+  release launched, responded, closed cleanly.
+- Not verified: real clicks (the Milestone-5 UIA harness); the UI was not
+  inspected visually, only launched and closed.
+- No code removed: clippy/tests found no dead code; `WindowsError.code` stays.

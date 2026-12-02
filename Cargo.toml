@@ -16,3 +16,9 @@ slint-build = "1.18.1"
 
 [profile.release]
 strip = true
+# Size-favoring: the click path is dominated by kernel waits and SendInput, so
+# optimizing for size costs nothing measurable there. panic stays "unwind" so a
+# panicked worker/hotkey thread is still logged on join instead of aborting.
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
