@@ -1,5 +1,6 @@
 //! Thin Windows API surface for the global hotkey: registration, unregistration
 //! helpers and failure messaging. Everything Windows-specific stays here.
+#![allow(unsafe_code)]
 
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 

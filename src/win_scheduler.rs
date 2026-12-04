@@ -41,6 +41,7 @@
 //! signal or a spurious early wake can never drop a command or fire an
 //! early click — a stale extra wake is harmless, a lost command is not, and the
 //! drain closes that gap.
+#![allow(unsafe_code)]
 
 use std::sync::Arc;
 use std::time::Instant;

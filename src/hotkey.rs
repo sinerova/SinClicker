@@ -1,6 +1,7 @@
 //! Global hotkey subsystem: a dedicated thread owns the whole lifecycle
 //! (registration, message pumping, unregistration), so the Slint UI thread is
 //! never involved in Win32 hotkey handling.
+#![allow(unsafe_code)]
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;

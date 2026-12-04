@@ -5,6 +5,7 @@
 //! exactly one place (`Drop`, when the last `Arc` clone goes away), so no
 //! caller has to reason about who closes it or whether a copy might signal a
 //! handle value that has already been closed and reused.
+#![allow(unsafe_code)]
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -16,6 +17,7 @@ pub struct Event(HANDLE);
 // signal or wait on it, and the kernel serializes those operations. The handle
 // is only closed in `Drop`, which runs once no clone can use it any more.
 unsafe impl Send for Event {}
+// SAFETY: see the `Send` impl above; shared access is just concurrent signal/wait.
 unsafe impl Sync for Event {}
 
 impl Event {

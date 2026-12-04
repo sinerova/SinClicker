@@ -1,5 +1,6 @@
 //! Simulated mouse input (`SendInput`) and the pointer check that keeps
 //! clicks out of SinClicker's own window.
+#![allow(unsafe_code)]
 
 use windows::Win32::Foundation::{GetLastError, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{

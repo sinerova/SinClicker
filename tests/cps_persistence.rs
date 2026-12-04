@@ -5,9 +5,11 @@
 //! drop-guard restores the user's prior value (type + bytes) or removes it.
 //!
 //! Wrong-typed entries (REG_SZ/REG_QWORD) and malformed values are exercised
-//! against the built application via UIA (see docs/HISTORY.md), not here: the
+//! against the built application via UIA (the last revision of docs/HISTORY.md in git has the record), not here: the
 //! type check inside `load_cps` is internal and such values cannot be
 //! produced through the public API.
+
+#![allow(unsafe_code)] // raw registry reads, to observe what the app really stored
 
 use sinclicker::clicker::{DEFAULT_CPS, MAX_CPS, MIN_CPS};
 use sinclicker::settings::{load_cps, resolve_startup_cps, save_cps};
@@ -37,6 +39,7 @@ impl WideString {
 /// Opens (creating) the settings key for writing.
 fn open_key_for_write() -> HKEY {
     let mut subkey = WideString::new(SUBKEY);
+    // SAFETY: HKEY is a plain handle value; zero means "no key" until a Reg* call fills it.
     let mut hkey: HKEY = unsafe { core::mem::zeroed() };
     // SAFETY: `subkey` is a live NUL-terminated UTF-16 string; `RegCreateKeyExW`
     // writes its result into `hkey`; null class/security attributes are valid
@@ -104,6 +107,7 @@ fn restore_prior(prior: &Option<(u32, Vec<u8>)>) {
     let value_name = HSTRING::from(CPS_VALUE);
     let mut subkey = WideString::new(SUBKEY);
     if let Some((typ, bytes)) = prior {
+        // SAFETY: HKEY is a plain handle value; zero means "no key" until a Reg* call fills it.
         let mut hkey: HKEY = unsafe { core::mem::zeroed() };
         // SAFETY: `subkey` is a live NUL-terminated UTF-16 string;
         // `RegCreateKeyExW` writes its result into `hkey`. Creating on demand
@@ -132,6 +136,7 @@ fn restore_prior(prior: &Option<(u32, Vec<u8>)>) {
         assert_eq!(code.0, 0, "could not restore the prior settings value");
     } else {
         // Best-effort removal; a missing key or value is the correct state.
+        // SAFETY: HKEY is a plain handle value; zero means "no key" until a Reg* call fills it.
         let mut hkey: HKEY = unsafe { core::mem::zeroed() };
         // SAFETY: `subkey` is a live NUL-terminated UTF-16 string;
         // `RegOpenKeyExW` writes its result into `hkey`; the key may be absent.
@@ -159,6 +164,7 @@ fn restore_prior(prior: &Option<(u32, Vec<u8>)>) {
 fn cps_persists_and_falls_back() {
     // ---- snapshot the user's prior value; restore it when the guard drops
     let mut subkey = WideString::new(SUBKEY);
+    // SAFETY: HKEY is a plain handle value; zero means "no key" until a Reg* call fills it.
     let mut hkey: HKEY = unsafe { core::mem::zeroed() };
     // SAFETY: `subkey` is a live NUL-terminated UTF-16 string; `RegOpenKeyExW`
     // writes its result into `hkey`. The key may be absent (first launch),
