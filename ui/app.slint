@@ -60,6 +60,8 @@ component ShortcutField {
         background: touch.has-hover && !root.recording ? Palette.alternate-background : Palette.control-background;
     }
 
+    // The TouchArea must sit inside the FocusScope: a FocusScope above it
+    // swallows the pointer events.
     scope := FocusScope {
         touch := TouchArea {
             mouse-cursor: pointer;

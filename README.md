@@ -101,11 +101,9 @@ The tests cover the click-cadence math, hotkey parsing and persistence. None of 
 
 On shutdown the hotkey thread stops first, so no more toggles arrive, then the worker. Both are joined.
 
-For the design notes, measurements and decisions, see [`docs/HISTORY.md`](docs/HISTORY.md). The original requirements are in [`docs/SPEC.md`](docs/SPEC.md).
-
 ## Contributing
 
-Bug reports and focused pull requests are welcome. Please open an issue first for anything that changes behavior. [`AGENTS.md`](AGENTS.md) lists the rules a change has to keep, such as the threading model, the dependency budget and the safety guarantees in the UI.
+Bug reports and focused pull requests are welcome. Please open an issue first for anything that changes behavior. `cargo test` enforces the rules a change has to keep (`tests/repo_rules.rs`): `unsafe` confinement, the dependency budget, the threading and shutdown model, and the theme.
 
 ## AI assistance
 

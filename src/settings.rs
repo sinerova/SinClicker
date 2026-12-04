@@ -4,6 +4,7 @@
 //!
 //! Binding rules, formatting and startup resolution are pure and unit-tested;
 //! no test here registers a hotkey or sends input.
+#![allow(unsafe_code)]
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::ERROR_SUCCESS;

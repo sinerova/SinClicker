@@ -5,6 +5,8 @@ edition = "2021"
 rust-version = "1.92"
 
 [dependencies]
+# Slint is on 1.18.1 and the online "latest" docs describe a newer API: check
+# names against ~/.cargo/registry/src/*/i-slint-*-1.18.1/.
 # The software renderer is enough for this small, mostly static window and
 # uses far less memory than the GPU (femtovg/OpenGL) renderer.
 slint = { version = "1.18.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "accessibility", "compat-1-2"] }
@@ -22,3 +24,12 @@ strip = true
 lto = "fat"
 codegen-units = 1
 opt-level = "s"
+
+[lints.rust]
+# `unsafe` is denied crate-wide; only the modules listed in
+# tests/repo_rules.rs opt back in with `#![allow(unsafe_code)]`.
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
