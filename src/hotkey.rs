@@ -8,12 +8,12 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_FAILED, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{WAIT_FAILED, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::INFINITE;
 use windows::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
 use windows::Win32::UI::WindowsAndMessaging::{
-    MsgWaitForMultipleObjectsEx, PeekMessageW, MSG, MWMO_NONE, PM_REMOVE, QS_ALLINPUT, QS_HOTKEY,
-    WM_HOTKEY,
+    MsgWaitForMultipleObjectsEx, PeekMessageW, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT,
+    QS_HOTKEY, WM_HOTKEY,
 };
 
 use crate::settings::HotkeyChoice;
@@ -222,6 +222,9 @@ fn hotkey_loop(
     let wake_mask = QS_HOTKEY | QS_ALLINPUT;
     loop {
         // Block until queued input, a binding-change request, or shutdown.
+        // `MWMO_INPUTAVAILABLE` ensures any unread message already in the queue
+        // (for example, arriving during registration or command handling) wakes
+        // the wait immediately instead of waiting for another message.
         let wait = unsafe {
             // SAFETY: both events are live for the whole loop (borrowed from
             // `Arc`s that the spawning closure owns).
@@ -229,16 +232,27 @@ fn hotkey_loop(
                 Some(&[shutdown.raw(), request.raw()]),
                 INFINITE,
                 wake_mask,
-                MWMO_NONE,
+                MWMO_INPUTAVAILABLE,
             )
         };
 
-        if wait == WAIT_OBJECT_0 {
-            break;
-        }
-        if wait == WAIT_FAILED || wait == WAIT_ABANDONED {
-            eprintln!("hotkey message wait returned invalid status; stopping the hotkey thread");
-            break;
+        const STATUS_SHUTDOWN: u32 = WAIT_OBJECT_0.0;
+        const STATUS_REQUEST: u32 = WAIT_OBJECT_0.0.wrapping_add(1);
+        const STATUS_INPUT: u32 = WAIT_OBJECT_0.0.wrapping_add(2);
+        const STATUS_FAILED: u32 = WAIT_FAILED.0;
+        match wait.0 {
+            STATUS_SHUTDOWN => break,
+            STATUS_REQUEST | STATUS_INPUT => {}
+            STATUS_FAILED => {
+                eprintln!("hotkey message wait failed; stopping the hotkey thread");
+                break;
+            }
+            other => {
+                eprintln!(
+                    "hotkey message wait returned unexpected status {other}; stopping the hotkey thread"
+                );
+                break;
+            }
         }
 
         // Drain the queue (non-blocking) so no hotkey press is dropped and no
@@ -328,7 +342,7 @@ fn hotkey_loop(
 /// Returns `true` when the message is the hotkey pressed for the binding
 /// registered under `id`.
 fn is_toggle_hotkey(message: u32, wparam: usize, id: i32) -> bool {
-    message == WM_HOTKEY && wparam as i32 == id
+    message == WM_HOTKEY && usize::try_from(id).is_ok_and(|expected| wparam == expected)
 }
 
 #[cfg(test)]

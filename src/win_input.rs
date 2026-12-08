@@ -2,7 +2,7 @@
 //! clicks out of SinClicker's own window.
 #![allow(unsafe_code)]
 
-use windows::Win32::Foundation::{GetLastError, POINT};
+use windows::Win32::Foundation::{GetLastError, SetLastError, NO_ERROR, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
     MOUSE_EVENT_FLAGS,
@@ -34,12 +34,17 @@ pub fn pointer_is_over_own_window() -> bool {
     {
         return false;
     }
+    let hwnd = unsafe {
+        // SAFETY: plain query returning the window under `point`, or null.
+        WindowFromPoint(point)
+    };
+    if hwnd.is_invalid() {
+        return false;
+    }
     let mut process_id = 0u32;
     unsafe {
-        // SAFETY: plain queries. `WindowFromPoint` returns a null window when
-        // nothing is there, for which `GetWindowThreadProcessId` leaves the
-        // local `process_id` at 0.
-        GetWindowThreadProcessId(WindowFromPoint(point), Some(&mut process_id));
+        // SAFETY: `hwnd` is non-null and `process_id` is a valid local output.
+        GetWindowThreadProcessId(hwnd, Some(&mut process_id));
     }
     process_id == std::process::id()
 }
@@ -58,6 +63,14 @@ pub fn left_mouse_down_up() -> Result<(), WindowsError> {
     let up = mouse_input(MOUSEEVENTF_LEFTUP);
     let events = [down, up];
 
+    // Clear any stale thread error from earlier Win32 calls (such as pointer
+    // hit-testing) so `GetLastError` below only reports an error set by
+    // `SendInput` itself.
+    unsafe {
+        // SAFETY: `SetLastError` only writes this thread's last-error slot.
+        SetLastError(NO_ERROR);
+    }
+
     // SAFETY: `SendInput` expects a pointer to `cbsize` many `INPUT` structs;
     // we pass the whole slice, whose size equals `size_of::<INPUT>()`.
     let sent = unsafe { SendInput(&events, core::mem::size_of::<INPUT>() as i32) };
@@ -65,7 +78,7 @@ pub fn left_mouse_down_up() -> Result<(), WindowsError> {
     if sent == CLICK_EVENT_COUNT {
         Ok(())
     } else {
-        // Read the error *before* the best-effort release below, so the code
+        // Read the error *before* any best-effort release below, so the code
         // belongs to the failed click call, not to the release attempt.
         let code = unsafe {
             // SAFETY: `GetLastError` only reads the calling thread's error code.
@@ -73,12 +86,12 @@ pub fn left_mouse_down_up() -> Result<(), WindowsError> {
         }
         .0;
         // `SendInput` (per the Windows docs) returns only the number of events
-        // it accepted, not *which* events. With `sent` < 2 we cannot prove the
-        // down reached the queue, but if it did the matching up did not, which
-        // would leave the left button pressed. Send a release as a best effort
-        // to avoid a stuck button; the returned error still reports the
-        // original (accurate) failure.
-        let released = left_mouse_release();
+        // it accepted, not *which* events. When `sent == 0`, nothing reached
+        // the input stream (so sending an extra `LEFTUP` would be spurious and
+        // could release a physically held button). When `sent > 0` (partial),
+        // the down event may have been accepted without its matching up, so
+        // send a best-effort release to avoid a stuck button.
+        let released = (sent > 0).then(left_mouse_release);
         Err(WindowsError {
             code,
             message: format_failure(sent, released, code),
@@ -103,16 +116,16 @@ fn left_mouse_release() -> bool {
 /// number of events accepted and (if any) the last error code. `SendInput`
 /// does not say *why* input was refused, so no cause (UIPI or otherwise) is
 /// asserted.
-fn format_failure(sent: u32, released: bool, code: u32) -> String {
+fn format_failure(sent: u32, released: Option<bool>, code: u32) -> String {
     let error = if code != 0 {
         format!("last Windows error code {code}")
     } else {
         String::from("no Windows error code recorded")
     };
-    let release = if released {
-        "a best-effort left-button release was accepted"
-    } else {
-        "the best-effort left-button release was not accepted"
+    let release = match released {
+        Some(true) => "a best-effort left-button release was accepted",
+        Some(false) => "the best-effort left-button release was not accepted",
+        None => "no left-button release was needed",
     };
     format!(
         "SendInput accepted {sent} of {CLICK_EVENT_COUNT} click events ({error}); {release}. \
@@ -150,7 +163,7 @@ mod tests {
 
     #[test]
     fn failure_message_reports_sent_count_and_release_when_no_error_recorded() {
-        let message = format_failure(1, true, 0);
+        let message = format_failure(1, Some(true), 0);
         assert!(message.contains("1 of 2"), "{message}");
         assert!(
             message.contains("no Windows error code recorded"),
@@ -166,14 +179,24 @@ mod tests {
 
     #[test]
     fn failure_message_reports_when_release_not_accepted() {
-        let message = format_failure(0, false, 0);
-        assert!(message.contains("0 of 2"), "{message}");
+        let message = format_failure(1, Some(false), 0);
+        assert!(message.contains("1 of 2"), "{message}");
         assert!(message.contains("was not accepted"), "{message}");
     }
 
     #[test]
+    fn failure_message_reports_when_zero_events_accepted() {
+        let message = format_failure(0, None, 0);
+        assert!(message.contains("0 of 2"), "{message}");
+        assert!(
+            message.contains("no left-button release was needed"),
+            "{message}"
+        );
+    }
+
+    #[test]
     fn failure_message_includes_error_code_when_recorded() {
-        let message = format_failure(1, true, 5);
+        let message = format_failure(1, Some(true), 5);
         assert!(message.contains("last Windows error code 5"), "{message}");
         assert!(
             !message.contains("no Windows error code recorded"),

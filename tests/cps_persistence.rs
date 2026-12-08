@@ -16,8 +16,9 @@ use sinclicker::settings::{load_cps, resolve_startup_cps, save_cps};
 
 use windows::core::HSTRING;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_VALUE_TYPE,
+    RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
+    RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE,
+    REG_VALUE_TYPE,
 };
 
 const SUBKEY: &str = "Software\\SinClicker";
@@ -36,8 +37,19 @@ impl WideString {
     }
 }
 
+/// Owned registry key handle closed automatically on drop, even on panic.
+struct OwnedKey(HKEY);
+
+impl Drop for OwnedKey {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was opened by `open_key_for_write`; this is its sole
+        // close site.
+        let _ = unsafe { RegCloseKey(self.0) };
+    }
+}
+
 /// Opens (creating) the settings key for writing.
-fn open_key_for_write() -> HKEY {
+fn open_key_for_write() -> OwnedKey {
     let mut subkey = WideString::new(SUBKEY);
     // SAFETY: HKEY is a plain handle value; zero means "no key" until a Reg* call fills it.
     let mut hkey: HKEY = unsafe { core::mem::zeroed() };
@@ -58,7 +70,7 @@ fn open_key_for_write() -> HKEY {
         )
     };
     assert_eq!(code.0, 0, "could not open the settings key");
-    hkey
+    OwnedKey(hkey)
 }
 
 /// Queries the raw stored value (type + payload bytes), or `None` when the
@@ -100,10 +112,11 @@ fn delete_value(hkey: HKEY) {
     let _ = unsafe { RegDeleteValueW(hkey, value.ptr()) };
 }
 
-/// Rewrites the user's prior value verbatim, or removes the value when the
-/// user had none. Called from the drop guard at test end; opens its own
-/// write handle because the snapshot's read handle cannot write.
-fn restore_prior(prior: &Option<(u32, Vec<u8>)>) {
+/// Rewrites the user's prior value verbatim, or removes the value (and the
+/// key itself if it did not exist before the test). Called from the drop guard
+/// at test end; opens its own write handle because the snapshot's read handle
+/// cannot write.
+fn restore_prior(prior: &Option<(u32, Vec<u8>)>, key_existed: bool) {
     let value_name = HSTRING::from(CPS_VALUE);
     let mut subkey = WideString::new(SUBKEY);
     if let Some((typ, bytes)) = prior {
@@ -156,6 +169,11 @@ fn restore_prior(prior: &Option<(u32, Vec<u8>)>) {
             // SAFETY: `hkey` was opened above; this is its last use.
             let _ = unsafe { RegCloseKey(hkey) };
         }
+        if !key_existed {
+            // SAFETY: `subkey` is a live NUL-terminated UTF-16 string; remove
+            // the empty key we created so the test leaves no registry trace.
+            let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, subkey.ptr()) };
+        }
     }
 }
 
@@ -196,7 +214,7 @@ fn cps_persists_and_falls_back() {
             }
             if !self.restored {
                 self.restored = true;
-                restore_prior(&self.prior);
+                restore_prior(&self.prior, self.key_open);
             }
         }
     }
@@ -213,8 +231,8 @@ fn cps_persists_and_falls_back() {
         restored: false,
     };
 
-    // The guard keeps its read handle open until the end of the test (or a
-    // panic), so the test's own mutations need a separate write handle.
+    // Declared after `_guard` so Rust drops (and closes) `write_key` before
+    // `_guard` runs `restore_prior`, even if an assertion panics.
     let write_key = open_key_for_write();
 
     // ---- in-range round-trips: save -> read -> resolve
@@ -229,7 +247,7 @@ fn cps_persists_and_falls_back() {
     }
 
     // ---- absent value: reads back None and resolves to the default
-    delete_value(write_key);
+    delete_value(write_key.0);
     assert_eq!(load_cps(), None, "absent value must read as None");
     assert_eq!(
         resolve_startup_cps(load_cps()),
@@ -252,7 +270,4 @@ fn cps_persists_and_falls_back() {
     // Leave an in-range value behind; the guard rewrites the user's prior
     // state afterwards, so this never outlives the test.
     save_cps(DEFAULT_CPS).expect("final save must succeed");
-
-    // SAFETY: `write_key` was opened above; this is its last use.
-    let _ = unsafe { RegCloseKey(write_key) };
 }

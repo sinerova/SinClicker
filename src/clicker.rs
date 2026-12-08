@@ -200,10 +200,27 @@ fn worker_loop(
     let mut scheduler = ClickScheduler::new(default_cps);
 
     loop {
+        // Always drain pending commands before firing a due click or blocking,
+        // so Stop/Toggle/SetCps/Quit are never starved even if `send_click()`
+        // takes longer than the click interval.
         let now = wake.now_micros();
+        if drain_commands(&command_rx, &mut scheduler, now, &report) {
+            break;
+        }
+
+        if !scheduler.is_running() {
+            // Stopped: block on the command event alone so the worker does not
+            // wake periodically while idle.
+            if let Wake::Failed(error) = wake.wait_idle() {
+                report(WorkerEvent::Error(error));
+                break;
+            }
+            continue;
+        }
+
         let wait = scheduler.wait_us(now);
         if wait == 0 {
-            // A click is due now (this is only reachable while running).
+            // A click is due now.
             if let Err(error) = send_click() {
                 // Never report a failed click: stop clicking and surface the
                 // failure. The worker stays alive so a later Start works once
@@ -212,25 +229,19 @@ fn worker_loop(
                 report(WorkerEvent::Error(error.message));
                 continue;
             }
-            scheduler.advance(now);
+            // Advance against the post-click clock: when `send_click()` stays
+            // within the interval, the deadline remains anchored to the
+            // schedule (drift-free); if it overran the interval, the next
+            // deadline rolls forward one interval instead of bursting.
+            scheduler.advance(wake.now_micros());
             continue;
         }
 
-        // Not due (or stopped): block until the next deadline or a command.
+        // Not due yet: block until the next deadline or a command.
         if let Wake::Failed(error) = wake.wait_for(wait) {
             // A wait failure ends the worker with a report; it must not spin
             // trying to recover.
             report(WorkerEvent::Error(error));
-            break;
-        }
-
-        // `Wake::Elapsed`: the wake's cause (deadline timer, command signal, or
-        // the safety bound) is not trusted; the loop top re-checks the
-        // deadline against the monotonic clock.
-
-        // Service any commands this wake (timer or command signal). `Quit` ends
-        // the loop; a `Stop` simply makes the next cycle take the idle wait.
-        if drain_commands(&command_rx, &mut scheduler, wake.now_micros(), &report) {
             break;
         }
     }
@@ -720,5 +731,52 @@ mod tests {
         handle.stop();
         handle.quit();
         thread.join().unwrap();
+    }
+
+    #[test]
+    fn slow_clicks_do_not_starve_stop_or_quit() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::Arc;
+
+        let source = WakeSource::new();
+        let (tx, rx) = channel();
+        let handle = WorkerHandle {
+            tx,
+            command_event: source.command_event(),
+        };
+        let calls = Arc::new(AtomicU32::new(0));
+        let thread = {
+            let calls = calls.clone();
+            std::thread::spawn(move || {
+                worker_loop(
+                    source,
+                    rx,
+                    |_| {},
+                    MAX_CPS, // 2 ms interval
+                    // Each click takes 10 ms (> 2 ms interval); commands must
+                    // still be serviced rather than starved.
+                    move || {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(10));
+                        Ok(())
+                    },
+                )
+            })
+        };
+        handle.start();
+        for _ in 0..100 {
+            if calls.load(Ordering::SeqCst) >= 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(calls.load(Ordering::SeqCst) >= 2);
+        let quit_at = std::time::Instant::now();
+        handle.quit();
+        thread.join().unwrap();
+        assert!(
+            quit_at.elapsed() < Duration::from_millis(500),
+            "Quit must not be starved by slow clicks"
+        );
     }
 }
