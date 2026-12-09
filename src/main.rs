@@ -2,8 +2,10 @@
 // `cargo run` logs stay visible.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use slint::{SharedString, VecModel};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -38,18 +40,24 @@ fn main() -> Result<(), slint::PlatformError> {
     window.set_cps(initial_cps);
     window.set_target_interval(target_interval_display(initial_cps).into());
 
+    let errors = Arc::new(Mutex::new(UiErrors::default()));
+
     let worker = Worker::spawn(initial_cps, {
         let weak = weak.clone();
+        let errors = Arc::clone(&errors);
         // Runs on the worker thread: hop onto the UI thread to update it.
         move |event| {
+            let errors = Arc::clone(&errors);
             let _ = weak.upgrade_in_event_loop(move |window| {
-                let (running, error) = match event {
-                    WorkerEvent::Started => (true, String::new()),
-                    WorkerEvent::Stopped => (false, String::new()),
-                    WorkerEvent::Error(message) => (false, format!("Clicking stopped: {message}")),
+                let (running, clicker_error) = match event {
+                    WorkerEvent::Started => (true, None),
+                    WorkerEvent::Stopped => (false, None),
+                    WorkerEvent::Error(message) => {
+                        (false, Some(format!("Clicking stopped: {message}")))
+                    }
                 };
                 window.set_running(running);
-                window.set_input_error(error.into());
+                update_errors(&errors, &window, |e| e.clicker = clicker_error);
             });
         }
     });
@@ -64,47 +72,80 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = weak.clone();
         let worker = worker.handle().clone();
         let recording = Arc::clone(&recording);
+        let errors = Arc::clone(&errors);
         // Runs on the hotkey thread. A press is routed through the worker so
         // the worker stays the single authority on the running state.
         move |event| match event {
-            HotkeyEvent::Activated if recording.load(Ordering::Acquire) => {
+            HotkeyEvent::Activated
+                if recording
+                    .compare_exchange(true, false, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok() =>
+            {
                 let _ = weak.upgrade_in_event_loop(|window| window.set_hotkey_recording(false));
             }
             HotkeyEvent::Activated => worker.toggle(),
             HotkeyEvent::RegistrationFailed(message) => {
                 let log_message = message.clone();
-                if let Err(error) =
-                    weak.upgrade_in_event_loop(move |window| window.set_input_error(message.into()))
-                {
+                let errors = Arc::clone(&errors);
+                if let Err(error) = weak.upgrade_in_event_loop(move |window| {
+                    clear_hotkey(&window);
+                    update_errors(&errors, &window, |e| e.hotkey = Some(message));
+                }) {
                     eprintln!("hotkey registration failed and the UI could not be notified ({error}): {log_message}");
                 }
             }
         }
     });
 
+    // Track the live and last-persisted CPS values on the UI thread so rapid
+    // SpinBox edits (typing, scrolling, holding arrows) update the worker
+    // immediately without issuing a synchronous registry write on every tick.
+    let current_cps = Rc::new(Cell::new(initial_cps));
+    let saved_cps = Rc::new(Cell::new(initial_cps));
+
     // The callbacks below run on the UI thread, so they update the window
     // directly. They hold a weak reference to avoid a window -> callback ->
     // window reference cycle.
     window.on_toggle_clicking({
+        let weak = weak.clone();
         let worker = worker.handle().clone();
-        move || worker.toggle()
+        let current_cps = Rc::clone(&current_cps);
+        let saved_cps = Rc::clone(&saved_cps);
+        let errors = Arc::clone(&errors);
+        move || {
+            if let Some(window) = weak.upgrade() {
+                flush_cps(&window, &current_cps, &saved_cps, &errors);
+            }
+            worker.toggle();
+        }
     });
 
     window.on_cps_changed({
         let weak = weak.clone();
         let worker = worker.handle().clone();
+        let current_cps = Rc::clone(&current_cps);
         move |value| {
             let Some(window) = weak.upgrade() else { return };
             // The same clamped value reaches the worker, the display and the
             // registry.
             let cps = validate_cps(value);
+            if cps == current_cps.get() {
+                return;
+            }
+            current_cps.set(cps);
             worker.set_cps(cps);
             window.set_target_interval(target_interval_display(cps).into());
-            // A failed save must not break clicking; say it was not saved.
-            if let Err(error) = settings::save_cps(cps) {
-                window
-                    .set_input_error(format!("The click rate could not be saved: {error}").into());
-            }
+        }
+    });
+
+    window.on_cps_committed({
+        let weak = weak.clone();
+        let current_cps = Rc::clone(&current_cps);
+        let saved_cps = Rc::clone(&saved_cps);
+        let errors = Arc::clone(&errors);
+        move || {
+            let Some(window) = weak.upgrade() else { return };
+            flush_cps(&window, &current_cps, &saved_cps, &errors);
         }
     });
 
@@ -116,6 +157,8 @@ fn main() -> Result<(), slint::PlatformError> {
     window.on_hotkey_captured({
         let weak = weak.clone();
         let hotkey = hotkey.handle();
+        let recording = Arc::clone(&recording);
+        let errors = Arc::clone(&errors);
         move |text, ctrl, alt, shift, meta| {
             let Some(window) = weak.upgrade() else { return };
             let modifiers = [(ctrl, MOD_CONTROL), (alt, MOD_ALT), (shift, MOD_SHIFT)]
@@ -134,6 +177,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     return;
                 }
             };
+            // Clear `recording` synchronously before registering the new
+            // binding so Slint's deferred `changed` handler cannot leave a
+            // window where the new binding is misclassified as still recording.
+            recording.store(false, Ordering::Release);
             window.set_hotkey_recording(false);
             match hotkey.set_binding(choice) {
                 Ok(()) => {
@@ -141,19 +188,20 @@ fn main() -> Result<(), slint::PlatformError> {
                     // hotkey error, then persist it (a failed save is only
                     // reported).
                     show_hotkey(&window, choice);
-                    let error = match settings::save_hotkey_display(&choice.display()) {
-                        Ok(()) => String::new(),
-                        Err(error) => format!("The hotkey could not be saved: {error}"),
+                    let hotkey_error = match settings::save_hotkey_display(&choice.display()) {
+                        Ok(()) => None,
+                        Err(error) => Some(format!("The hotkey could not be saved: {error}")),
                     };
-                    window.set_input_error(error.into());
+                    update_errors(&errors, &window, |e| e.hotkey = hotkey_error);
                 }
                 Err(report) => {
-                    // The previous binding (if any) is still the active one,
-                    // and the field still shows it; report why the new one
-                    // could not be registered.
-                    window.set_input_error(report.message.into());
-                    if let Some(active) = report.active {
-                        show_hotkey(&window, active);
+                    // The previous binding (if any) is still the active one;
+                    // report why the new one could not be registered and sync
+                    // the field with what is actually registered.
+                    update_errors(&errors, &window, |e| e.hotkey = Some(report.message));
+                    match report.active {
+                        Some(active) => show_hotkey(&window, active),
+                        None => clear_hotkey(&window),
                     }
                 }
             }
@@ -161,6 +209,14 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let run_result = window.run();
+
+    // Persist any uncommitted CPS change (e.g. from SpinBox arrows or scroll
+    // wheel without a focus change) before shutting down.
+    if current_cps.get() != saved_cps.get() {
+        if let Err(error) = settings::save_cps(current_cps.get()) {
+            eprintln!("the click rate could not be saved on exit: {error}");
+        }
+    }
 
     // Orderly shutdown once the window is closed: first the hotkey thread
     // (unregisters the hotkey, so no more toggles can reach the worker), then
@@ -171,9 +227,70 @@ fn main() -> Result<(), slint::PlatformError> {
     run_result
 }
 
+/// Independent error sources surfaced in the single status banner so clearing
+/// one (for example, starting or stopping clicking) never hides an unrelated
+/// hotkey or persistence failure.
+#[derive(Default)]
+struct UiErrors {
+    clicker: Option<String>,
+    hotkey: Option<String>,
+    cps_save: Option<String>,
+}
+
+impl UiErrors {
+    fn combined(&self) -> String {
+        [
+            self.clicker.as_deref(),
+            self.hotkey.as_deref(),
+            self.cps_save.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n")
+    }
+}
+
+fn update_errors(
+    errors: &Arc<Mutex<UiErrors>>,
+    window: &MainWindow,
+    update: impl FnOnce(&mut UiErrors),
+) {
+    let mut guard = errors.lock().unwrap_or_else(|e| e.into_inner());
+    update(&mut guard);
+    window.set_input_error(guard.combined().into());
+}
+
+fn flush_cps(
+    window: &MainWindow,
+    current_cps: &Cell<i32>,
+    saved_cps: &Cell<i32>,
+    errors: &Arc<Mutex<UiErrors>>,
+) {
+    let cps = current_cps.get();
+    if cps == saved_cps.get() {
+        return;
+    }
+    // A failed save must not break clicking; report it and clear on recovery.
+    let save_error = match settings::save_cps(cps) {
+        Ok(()) => {
+            saved_cps.set(cps);
+            None
+        }
+        Err(error) => Some(format!("The click rate could not be saved: {error}")),
+    };
+    update_errors(errors, window, |e| e.cps_save = save_error);
+}
+
 /// Shows `choice` in the shortcut field.
 fn show_hotkey(window: &MainWindow, choice: HotkeyChoice) {
     let keys: Vec<SharedString> = choice.parts().into_iter().map(Into::into).collect();
     window.set_hotkey_keys(VecModel::from_slice(&keys));
     window.set_hotkey_display(choice.display().into());
+}
+
+/// Shows that no global hotkey is currently registered.
+fn clear_hotkey(window: &MainWindow) {
+    window.set_hotkey_keys(VecModel::from_slice(&[]));
+    window.set_hotkey_display("None".into());
 }

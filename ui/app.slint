@@ -43,6 +43,14 @@ component ShortcutField {
     in property <string> display;
     in-out property <bool> recording;
     callback captured(text: string, ctrl: bool, alt: bool, shift: bool, meta: bool);
+    callback recording-changed(recording: bool);
+
+    function set-recording(value: bool) {
+        if root.recording != value {
+            root.recording = value;
+            root.recording-changed(value);
+        }
+    }
 
     forward-focus: scope;
     accessible-role: button;
@@ -50,7 +58,7 @@ component ShortcutField {
     accessible-description: recording ? "Press a new shortcut, or Escape to cancel" : display;
     accessible-action-default => {
         scope.focus();
-        root.recording = true;
+        root.set-recording(true);
     }
 
     Rectangle {
@@ -67,19 +75,19 @@ component ShortcutField {
             mouse-cursor: pointer;
             clicked => {
                 scope.focus();
-                root.recording = true;
+                root.set-recording(true);
             }
         }
 
         changed has-focus => {
             if !self.has-focus {
-                root.recording = false;
+                root.set-recording(false);
             }
         }
         key-pressed(event) => {
             if !root.recording {
-                if event.text == Key.Space || event.text == Key.Return {
-                    root.recording = true;
+                if (event.text == Key.Space || event.text == Key.Return) && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta {
+                    root.set-recording(true);
                     return accept;
                 }
                 return reject;
@@ -88,7 +96,7 @@ component ShortcutField {
                 return accept;
             }
             if event.text == Key.Escape && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta {
-                root.recording = false;
+                root.set-recording(false);
                 return accept;
             }
             if event.text == Key.Shift || event.text == Key.ShiftR || event.text == Key.Control || event.text == Key.ControlR || event.text == Key.Alt || event.text == Key.AltGr || event.text == Key.Meta || event.text == Key.MetaR || event.text == Key.CapsLock {
@@ -106,6 +114,11 @@ component ShortcutField {
         spacing: 4px;
         for key in root.recording ? [] : root.keys: KeyCap {
             text: key;
+        }
+        if !root.recording && root.keys.length == 0: Text {
+            text: "None";
+            vertical-alignment: center;
+            color: Ui.muted;
         }
         if root.recording: Text {
             text: "Press a shortcut…";
@@ -127,9 +140,7 @@ component ShortcutField {
 export component MainWindow inherits Window {
     title: "SinClicker";
     preferred-width: 400px;
-    preferred-height: 264px;
     min-width: 360px;
-    min-height: 264px;
     background: Palette.background;
 
     in property <bool> running: false;
@@ -153,6 +164,7 @@ export component MainWindow inherits Window {
 
     callback toggle-clicking();
     callback cps-changed(value: int);
+    callback cps-committed();
     callback hotkey-captured(text: string, ctrl: bool, alt: bool, shift: bool, meta: bool);
     callback hotkey-recording-changed(recording: bool);
 
@@ -277,6 +289,11 @@ export component MainWindow inherits Window {
                         edited(value) => {
                             cps-changed(value);
                         }
+                        changed has-focus => {
+                            if !self.has-focus {
+                                cps-committed();
+                            }
+                        }
                     }
                     Text {
                         x: parent.width - 68px - self.width;
@@ -306,6 +323,10 @@ export component MainWindow inherits Window {
                         recording <=> hotkey-recording;
                         captured(text, ctrl, alt, shift, meta) => {
                             hotkey-captured(text, ctrl, alt, shift, meta);
+                        }
+                        recording-changed(value) => {
+                            hotkey-problem = "";
+                            hotkey-recording-changed(value);
                         }
                     }
                 }

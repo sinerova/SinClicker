@@ -49,8 +49,9 @@ use std::time::Instant;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::System::Threading::{
-    CreateWaitableTimerExW, CreateWaitableTimerW, SetWaitableTimer, WaitForMultipleObjects,
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS,
+    CancelWaitableTimer, CreateWaitableTimerExW, CreateWaitableTimerW, SetWaitableTimer,
+    WaitForMultipleObjects, WaitForSingleObject, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE,
+    TIMER_ALL_ACCESS,
 };
 
 use crate::win_event::Event;
@@ -69,11 +70,11 @@ pub const MAX_WAIT_MICROS: u64 = 5_000_000;
 /// idle; every command signal still wakes it immediately.
 pub const IDLE_WAIT_MICROS: u64 = 2_000_000;
 
-/// The wait bound, in microseconds, placed slightly beyond the precise timer
-/// deadline so a marginally-late timer is still reported as the deadline being
-/// reached (the 100-nanosecond unit truncation of the bound makes the actual
-/// bound at least `delay + 1` µs, so the timer always precedes the bound).
-const TIMER_SLACK_MICROS: u64 = 1_000;
+/// Extra millisecond margin added to the `WaitForMultipleObjects` timeout
+/// beyond the armed waitable timer deadline. Keeping the timeout comfortably
+/// past the timer ensures the precise waitable timer always wins instead of
+/// coarse millisecond rounding firing `WAIT_TIMEOUT` early.
+const TIMER_SLACK_MS: u64 = 20;
 
 /// Why a wait returned control to the worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,6 +135,7 @@ impl TimerKind {
 pub struct WakeSource {
     command_event: Arc<Event>,
     timer: Option<HANDLE>,
+    timer_armed: bool,
     kind: TimerKind,
     /// Epoch of the monotonic deadline clock (see [`Self::now_micros`]).
     epoch: Instant,
@@ -188,6 +190,7 @@ impl WakeSource {
         WakeSource {
             command_event: Arc::new(Event::new()),
             timer,
+            timer_armed: false,
             kind,
             epoch: Instant::now(),
         }
@@ -203,18 +206,50 @@ impl WakeSource {
         self.kind
     }
 
+    /// Blocks until a command arrives while clicking is stopped, without
+    /// arming a timer or waking periodically. Any leftover armed deadline
+    /// timer from before stopping is cancelled first.
+    pub fn wait_idle(&mut self) -> Wake {
+        if self.timer_armed {
+            if let Some(timer) = self.timer {
+                let _ = unsafe {
+                    // SAFETY: `timer` is a live waitable timer owned by `self`.
+                    CancelWaitableTimer(timer)
+                };
+            }
+            self.timer_armed = false;
+        }
+        let status = unsafe {
+            // SAFETY: `self.command_event` is a live kernel event for the
+            // duration of the wait.
+            WaitForSingleObject(self.command_event.raw(), INFINITE)
+        }
+        .0;
+        const STATUS_OBJECT_0: u32 = WAIT_OBJECT_0.0;
+        const STATUS_FAILED: u32 = WAIT_FAILED.0;
+        match status {
+            STATUS_OBJECT_0 => Wake::Elapsed,
+            STATUS_FAILED => {
+                Wake::Failed("the click-scheduler wait was aborted by Windows".to_owned())
+            }
+            other => Wake::Failed(format!(
+                "the click-scheduler wait returned an unexpected status {other}"
+            )),
+        }
+    }
+
     /// Blocks until the next click deadline (`delay_micros` from now) or a
     /// command signal, or the safety bound, and reports the outcome. It always
     /// returns (never blocks unbounded) and never signals a click itself: it
     /// only re-enters the worker, which re-checks the deadline itself.
     ///
     /// When a waitable timer is present it is armed to that deadline and the
-    /// wait bound is placed a little beyond it, so the (precise) timer always
-    /// wins; when none is present the bounded wait itself *is* the deadline
-    /// (the pre-timer behaviour).
+    /// wait bound is placed comfortably beyond it, so the (precise) timer
+    /// always wins; when none is present the bounded wait itself *is* the
+    /// deadline (the pre-timer behaviour).
     pub fn wait_for(&mut self, delay_micros: u64) -> Wake {
         let delay_micros = delay_micros.clamp(1, MAX_WAIT_MICROS);
-        let (handles, bound_micros): (&[HANDLE], u64) = match self.kind {
+        let (handles, bound_ms): (&[HANDLE], u32) = match self.kind {
             TimerKind::HighResolution | TimerKind::Standard => {
                 let Some(timer) = self.timer else {
                     // Should not happen for these kinds; fail cleanly.
@@ -223,20 +258,20 @@ impl WakeSource {
                 if let Err(error) = self.arm_deadline(timer, delay_micros) {
                     return Wake::Failed(error);
                 }
+                self.timer_armed = true;
                 (
                     &[timer, self.command_event.raw()],
-                    delay_micros.saturating_add(TIMER_SLACK_MICROS),
+                    (delay_micros.div_ceil(1_000) + TIMER_SLACK_MS) as u32,
                 )
             }
             TimerKind::EventOnly => {
                 // No timer: the bounded wait's timeout is the deadline.
-                (&[self.command_event.raw()], delay_micros)
+                (
+                    &[self.command_event.raw()],
+                    delay_micros.div_ceil(1_000).max(1) as u32,
+                )
             }
         };
-        // Millisecond precision is all `WaitForMultipleObjects` offers; the
-        // division truncates, but `TIMER_SLACK_MICROS` (1 ms) keeps the bound
-        // at or past the deadline in every strategy.
-        let bound_ms = (bound_micros / 1000).clamp(1, MAX_WAIT_MICROS / 1000) as u32;
         let status = unsafe {
             // SAFETY: every handle is a live kernel object for the whole wait
             // (`self` owns the timer and holds a reference to the event); the
@@ -258,6 +293,10 @@ impl WakeSource {
         const STATUS_OBJECT_1: u32 = WAIT_OBJECT_0.0.wrapping_add(1);
         const STATUS_TIMEOUT: u32 = WAIT_TIMEOUT.0;
         const STATUS_FAILED: u32 = WAIT_FAILED.0;
+        if status == STATUS_OBJECT_0 && self.timer.is_some() {
+            // The auto-reset waitable timer fired and consumed its signal.
+            self.timer_armed = false;
+        }
         match status {
             STATUS_OBJECT_0 | STATUS_OBJECT_1 | STATUS_TIMEOUT => Wake::Elapsed,
             STATUS_FAILED => {
@@ -390,6 +429,25 @@ mod tests {
         assert!(
             after_signal.as_millis() < 500,
             "the command signal should wake a long wait promptly; {after_signal:?} after the signal, total {total:?}",
+        );
+    }
+
+    /// `wait_idle` blocks on the command event alone (with no periodic timer)
+    /// and wakes promptly when a command arrives, even after a prior timed
+    /// wait had armed the waitable timer.
+    #[test]
+    fn idle_wait_blocks_until_a_command_arrives() {
+        let mut src = WakeSource::new();
+        let handle = src.command_event();
+        let wait_thread = std::thread::spawn(move || src.wait_idle());
+        std::thread::sleep(Duration::from_millis(40));
+        let signaled_at = std::time::Instant::now();
+        handle.signal();
+        let result = wait_thread.join().expect("idle wait thread must not panic");
+        assert_eq!(result, Wake::Elapsed);
+        assert!(
+            signaled_at.elapsed().as_millis() < 500,
+            "idle wait should wake promptly after command signal"
         );
     }
 

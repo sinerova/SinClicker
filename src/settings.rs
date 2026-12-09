@@ -122,6 +122,9 @@ impl HotkeyChoice {
         if vk == VK_DELETE && (modifiers & CTRL_ALT) == CTRL_ALT {
             return Err("Ctrl+Alt+Delete is reserved by Windows.".to_owned());
         }
+        if vk == VK_F4 && modifiers == MOD_ALT {
+            return Err("Alt+F4 is reserved for closing windows.".to_owned());
+        }
         Ok(HotkeyChoice { modifiers, vk })
     }
 
@@ -237,21 +240,50 @@ fn write_value(name: PCWSTR, kind: REG_VALUE_TYPE, data: &[u8]) -> Result<(), St
 /// Reads the persisted binding display string, or `None` when nothing usable
 /// is stored (first launch, missing value, wrong type, or a registry error).
 pub fn load_hotkey_display() -> Option<String> {
-    let mut buf = [0u8; MAX_STORED_DISPLAY_UNITS * 2];
-    let len = read_value(HOTKEY_VALUE, RRF_RT_REG_SZ, &mut buf)?;
-    // `RegGetValueW` NUL-terminates REG_SZ data. Decode up to the terminator.
-    let units: Vec<u16> = buf[..len]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&pair| u16::from_le_bytes(pair))
-        .take_while(|&unit| unit != 0)
-        .collect();
-    String::from_utf16(&units).ok().filter(|s| !s.is_empty())
+    let mut units = [0u16; MAX_STORED_DISPLAY_UNITS];
+    let mut size = u32::try_from(core::mem::size_of_val(&units)).ok()?;
+    let status = unsafe {
+        // SAFETY: both names are static NUL-terminated strings; `units` is
+        // writable for `size` bytes and properly aligned for UTF-16;
+        // `RRF_RT_REG_SZ` makes Windows reject any other value type and
+        // guarantees NUL termination.
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            SETTINGS_SUBKEY,
+            HOTKEY_VALUE,
+            RRF_RT_REG_SZ,
+            None,
+            Some(units.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return None;
+    }
+    let count = (size as usize / 2).min(units.len());
+    let slice = &units[..count];
+    let end = slice.iter().position(|&u| u == 0).unwrap_or(slice.len());
+    String::from_utf16(&slice[..end])
+        .ok()
+        .filter(|s| !s.is_empty())
 }
 
 /// Persists the chosen binding display string.
 pub fn save_hotkey_display(value: &str) -> Result<(), String> {
+    let mut stack = [0u8; MAX_STORED_DISPLAY_UNITS * 2];
+    let mut len = 0usize;
+    let mut overflow = false;
+    for unit in value.encode_utf16().chain(std::iter::once(0)) {
+        if len + 2 > stack.len() {
+            overflow = true;
+            break;
+        }
+        stack[len..len + 2].copy_from_slice(&unit.to_le_bytes());
+        len += 2;
+    }
+    if !overflow {
+        return write_value(HOTKEY_VALUE, REG_SZ, &stack[..len]);
+    }
     let data: Vec<u8> = value
         .encode_utf16()
         .chain(std::iter::once(0))
@@ -365,6 +397,8 @@ mod tests {
         assert!(HotkeyChoice::new(CTRL_ALT, VK_F6, true).is_err()); // Win key
         assert!(HotkeyChoice::new(CTRL_ALT, VK_F12, false).is_err());
         assert!(HotkeyChoice::new(CTRL_ALT, VK_DELETE, false).is_err());
+        assert!(HotkeyChoice::new(MOD_ALT, VK_F4, false).is_err());
+        assert!(HotkeyChoice::new(CTRL_ALT, VK_F4, false).is_ok());
         assert!(HotkeyChoice::new(CTRL_ALT, VK_ESCAPE, false).is_err());
         assert!(HotkeyChoice::new(CTRL_ALT, VK_SHIFT, false).is_err());
         assert!(HotkeyChoice::new(MOD_SHIFT, VK_A, false).is_err());
