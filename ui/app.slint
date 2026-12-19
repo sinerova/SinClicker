@@ -1,70 +1,65 @@
 import { Palette } from "std-widgets.slint";
 
-// Adaptive neutral design tokens driven by the system light/dark scheme via
-// `Palette`. Surfaces rely on low-chroma obsidian/alabaster layering and 1px
-// hairline dividers rather than shadows (software renderer) or animations.
-global Theme {
+// Authentic Windows 11 Fluent 2 (WinUI 3) theme tokens.
+// Base canvas matches Windows 11 DWM (#202020 dark / #F3F3F3 light) so the
+// client area blends seamlessly with the native titlebar, while accent colors
+// follow the user's Windows accent via `Palette`.
+global Fluent {
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
 
-    // Neutral surface hierarchy
-    out property <color> canvas: dark ? #0a0a0c : #f3f4f6;
-    out property <color> surface: dark ? #111115 : #ffffff;
-    out property <color> surface-hover: dark ? #15151b : #f8f9fb;
-    out property <color> well: dark ? #0c0c10 : #f5f6f8;
-    out property <color> elevated: dark ? #1a1a22 : #eceef3;
-    out property <color> elevated-hover: dark ? #23232d : #e2e5ed;
+    // Surface layers (SolidBackgroundFillColorBase -> Card -> Control)
+    out property <color> canvas: dark ? #202020 : #f3f3f3;
+    out property <color> card: dark ? #2b2b2b : #ffffff;
+    out property <color> card-secondary: dark ? #262626 : #f9f9f9;
+    out property <color> card-stroke: dark ? #353535 : #e5e5e5;
+    out property <color> divider: dark ? #383838 : #ebebeb;
 
-    // Hairline borders
-    out property <color> border: dark ? #202028 : #e1e4ea;
-    out property <color> border-strong: dark ? #31313d : #cbd0db;
+    // Interactive control fills
+    out property <color> control: dark ? #343434 : #fbfbfb;
+    out property <color> control-hover: dark ? #3c3c3c : #f6f6f6;
+    out property <color> control-pressed: dark ? #2c2c2c : #f0f0f0;
+    out property <color> input-active: dark ? #1f1f1f : #ffffff;
+    out property <color> subtle-hover: dark ? #ffffff0d : #00000009;
+    out property <color> subtle-pressed: dark ? #ffffff08 : #00000006;
 
-    // Typography ink
-    out property <color> ink-primary: dark ? #f2f2f6 : #111318;
-    out property <color> ink-secondary: dark ? #9696a4 : #596070;
-    out property <color> ink-tertiary: dark ? #5d5d6c : #8b92a1;
+    // Control strokes (WinUI 3 top/side + slightly stronger bottom bevel)
+    out property <color> control-stroke: dark ? #454545 : #d9d9d9;
+    out property <color> control-bottom-stroke: dark ? #787878 : #8c8c8c;
+    out property <color> slider-track: dark ? #6e6e6e : #8a8a8a;
+    out property <color> thumb-outer: dark ? #454545 : #ffffff;
+    out property <color> thumb-stroke: dark ? #5c5c5c : #cccccc;
 
-    // Primary monochrome CTA (high-contrast neutral when idle)
-    out property <color> cta-bg: dark ? #f2f2f6 : #14151a;
-    out property <color> cta-hover: dark ? #ffffff : #242731;
-    out property <color> cta-pressed: dark ? #d8d8e0 : #0a0b0e;
-    out property <color> cta-fg: dark ? #0a0a0c : #ffffff;
+    // Typography ink (TextFillColorPrimary / Secondary / Tertiary / Disabled)
+    out property <color> text-primary: dark ? #ffffff : #1a1a1a;
+    out property <color> text-secondary: dark ? #c5c5c5 : #5f5f5f;
+    out property <color> text-tertiary: dark ? #969696 : #767676;
+    out property <color> text-disabled: dark ? #6d6d6d : #a0a0a0;
 
-    // Restrained signal accent (focus rings, cadence ramp, hotkey capture)
-    out property <color> accent: dark ? #7c8cff : #4f46e5;
-    out property <color> accent-soft: dark ? #7c8cff1a : #4f46e512;
-    out property <color> accent-border: dark ? #7c8cff66 : #4f46e55c;
-    out property <color> meter-inactive: dark ? #22222b : #e3e6ed;
+    // Official WinUI 3 semantic status colors
+    out property <color> success-text: dark ? #6ccb5f : #0f7b0f;
+    out property <color> critical-text: dark ? #ff99a4 : #c42b1c;
+    out property <color> critical-bg: dark ? #442726 : #fde7e9;
+    out property <color> critical-stroke: dark ? #5e3534 : #f1bcb9;
+    out property <color> critical-icon-fg: dark ? #202020 : #ffffff;
 
-    // Semantic states
-    out property <color> running: dark ? #34d399 : #10b981;
-    out property <color> running-ink: dark ? #34d399 : #047857;
-    out property <color> running-soft: dark ? #34d39916 : #10b98114;
-    out property <color> running-border: dark ? #34d3994d : #10b98155;
-
-    out property <color> danger: dark ? #f87171 : #dc2626;
-    out property <color> danger-soft: dark ? #f8717116 : #dc262612;
-    out property <color> danger-border: dark ? #f8717152 : #dc26264d;
-    out property <color> stop-bg: dark ? #e5484d : #dc2626;
-    out property <color> stop-hover: dark ? #ee5b5f : #b91c1c;
-    out property <color> stop-pressed: dark ? #cc383d : #991b1b;
+    // Stop button (calm Microsoft Communication Red)
+    out property <color> stop-bg: #c42b1c;
+    out property <color> stop-hover: #d13438;
+    out property <color> stop-pressed: #a4262c;
     out property <color> stop-fg: #ffffff;
 
-    // Text selection
-    out property <color> selection-bg: dark ? #7c8cff40 : #4f46e530;
-    out property <color> selection-fg: ink-primary;
-
-    // Radii
-    out property <length> radius-card: 10px;
-    out property <length> radius-control: 6px;
+    // Shared Fluent 2 geometry on a 4px grid
+    out property <length> radius-card: 8px;
+    out property <length> radius-control: 4px;
+    out property <length> pad-card-x: 14px;
 }
 
-// Primary Start/Stop toggle button: compact high-contrast monochrome when
-// idle, crisp crimson when clicking so Stop is unmistakable.
-component ActionButton {
+// Standard WinUI 3 primary / stop action button.
+component FluentActionButton {
     in property <bool> running;
     callback clicked();
 
-    width: 96px;
+    width: 84px;
     height: 32px;
     horizontal-stretch: 0;
     forward-focus: scope;
@@ -76,10 +71,10 @@ component ActionButton {
     }
 
     Rectangle {
-        border-radius: 7px;
+        border-radius: Fluent.radius-control;
         border-width: scope.has-focus ? 2px : 1px;
-        border-color: scope.has-focus ? Theme.accent : (root.running ? Theme.stop-bg : (Theme.dark ? #ffffff18 : #00000018));
-        background: root.running ? (touch.pressed ? Theme.stop-pressed : (touch.has-hover ? Theme.stop-hover : Theme.stop-bg)) : (touch.pressed ? Theme.cta-pressed : (touch.has-hover ? Theme.cta-hover : Theme.cta-bg));
+        border-color: scope.has-focus ? Fluent.text-primary : (root.running ? (Fluent.dark ? #ffffff18 : #00000018) : (Fluent.dark ? #ffffff18 : #00000018));
+        background: root.running ? (touch.pressed ? Fluent.stop-pressed : (touch.has-hover ? Fluent.stop-hover : Fluent.stop-bg)) : (touch.pressed ? Palette.accent-background.with-alpha(0.80) : (touch.has-hover ? Palette.accent-background.with-alpha(0.90) : Palette.accent-background));
     }
 
     scope := FocusScope {
@@ -100,85 +95,183 @@ component ActionButton {
         }
     }
 
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 7px;
-        alignment: center;
-
-        if !root.running: Path {
-            width: 8px;
-            height: 9px;
-            y: (parent.height - self.height) / 2;
-            viewbox-x: 0;
-            viewbox-y: 0;
-            viewbox-width: 10;
-            viewbox-height: 12;
-            fill: Theme.cta-fg;
-            commands: "M 1.5 1.2 L 9.2 6 L 1.5 10.8 Z";
-        }
-
-        if root.running: Rectangle {
-            width: 8px;
-            height: 8px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 1.5px;
-            background: Theme.stop-fg;
-        }
-
-        Text {
-            text: root.running ? "Stop" : "Start";
-            font-size: 12.5px;
-            font-weight: FontWeight.semi-bold;
-            vertical-alignment: center;
-            color: root.running ? Theme.stop-fg : Theme.cta-fg;
-        }
-    }
-}
-
-// Single tactile keycap pill used inside the hotkey strip.
-component KeyCap inherits Rectangle {
-    in property <string> text;
-    width: max(22px, label.preferred-width + 11px);
-    height: 22px;
-    border-radius: 5px;
-    border-width: 1px;
-    border-color: Theme.border-strong;
-    background: Theme.elevated;
-
-    label := Text {
-        text: root.text;
-        font-size: 11px;
+    Text {
+        text: root.running ? "Stop" : "Start";
+        font-size: 14px;
         font-weight: FontWeight.semi-bold;
         horizontal-alignment: center;
         vertical-alignment: center;
-        color: Theme.ink-primary;
+        color: root.running ? Fluent.stop-fg : Palette.accent-foreground;
     }
 }
 
-// Unified Click Rate module:
-//   1. Hairline-split top row: direct numeric CPS input + joined stepper on
-//      the left, nominal target interval readout on the right.
-//   2. Interactive 48-bar perceptual cadence meter (click/drag/scroll to set).
-//   3. Compact segmented preset bar for instant jumps across 1..=500 CPS.
-component RateModule inherits Rectangle {
+// Crisp WinUI 3 keyboard keycap chip.
+component KeyCap inherits Rectangle {
+    in property <string> text;
+    width: max(24px, label.preferred-width + 12px);
+    height: 24px;
+    border-radius: Fluent.radius-control;
+    border-width: 1px;
+    border-color: Fluent.control-stroke;
+    background: Fluent.control;
+
+    // Subtle 1px Fluent bottom bevel inside the keycap.
+    Rectangle {
+        x: 1px;
+        y: parent.height - 2px;
+        width: parent.width - 2px;
+        height: 1px;
+        background: Fluent.dark ? #00000038 : #00000018;
+    }
+
+    label := Text {
+        text: root.text;
+        font-size: 12px;
+        font-weight: FontWeight.semi-bold;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: Fluent.text-primary;
+    }
+}
+
+// Authentic WinUI 3 horizontal slider with perceptual quadratic mapping across
+// 1..=500 CPS so common rates (10, 25, 50, 100, 250, 500) space evenly.
+component FluentRateSlider {
     in-out property <int> value: 10;
     in property <int> minimum: 1;
     in property <int> maximum: 500;
-    in property <string> target-interval: "100 ms";
-    in property <bool> running: false;
 
     callback edited(value: int);
     callback committed();
 
-    // Perceptual quadratic curve (`t = sqrt((v - min) / span)`) spreads common
-    // rates (10, 25, 50, 100, 250, 500) cleanly across the 48-bar meter instead
-    // of cramming 1..50 into the leftmost 10%.
-    private property <int> bar-count: 48;
     private property <float> span: max(1, root.maximum - root.minimum);
     private property <float> progress: Math.sqrt(Math.clamp((root.value - root.minimum) / span, 0.0, 1.0));
-    private property <int> active-bar: Math.clamp(Math.round(progress * (bar-count - 1)), 0, bar-count - 1);
-    private property <[int]> presets: [1, 10, 25, 50, 100, 250, 500];
+    private property <length> thumb-size: 18px;
+    private property <length> usable-width: max(1px, root.width - thumb-size);
+    private property <length> thumb-x: progress * usable-width;
+
+    height: 20px;
+
+    function scrub-to(mouse-x: length) {
+        let t = Math.clamp((mouse-x - root.thumb-size / 2) / root.usable-width, 0.0, 1.0);
+        let mapped = Math.clamp(Math.round(root.minimum + root.span * t * t), root.minimum, root.maximum);
+        if mapped != root.value {
+            root.value = mapped;
+            root.edited(mapped);
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.scrub-to(self.mouse-x);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) || event.kind == PointerEventKind.cancel {
+                root.committed();
+            }
+        }
+
+        moved => {
+            if self.pressed {
+                root.scrub-to(self.mouse-x);
+            }
+        }
+
+        scroll-event(event) => {
+            if event.delta-y > 0 {
+                let next = Math.clamp(root.value + 1, root.minimum, root.maximum);
+                if next != root.value {
+                    root.value = next;
+                    root.edited(next);
+                }
+                return accept;
+            }
+            if event.delta-y < 0 {
+                let next = Math.clamp(root.value - 1, root.minimum, root.maximum);
+                if next != root.value {
+                    root.value = next;
+                    root.edited(next);
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // Unfilled track
+    Rectangle {
+        x: root.thumb-size / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.usable-width;
+        height: 4px;
+        border-radius: 2px;
+        background: Fluent.slider-track;
+    }
+
+    // Active filled track
+    Rectangle {
+        x: root.thumb-size / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.thumb-x;
+        height: 4px;
+        border-radius: 2px;
+        background: Palette.accent-background;
+    }
+
+    // Iconic WinUI 3 circular thumb with concentric inner accent dot
+    Rectangle {
+        x: root.thumb-x;
+        y: (parent.height - self.height) / 2;
+        width: root.thumb-size;
+        height: root.thumb-size;
+        border-radius: root.thumb-size / 2;
+        border-width: 1px;
+        border-color: Fluent.thumb-stroke;
+        background: Fluent.thumb-outer;
+
+        Rectangle {
+            private property <length> dot-size: touch.pressed ? 8px : (touch.has-hover ? 12px : 10px);
+            width: dot-size;
+            height: dot-size;
+            border-radius: dot-size / 2;
+            background: Palette.accent-background;
+        }
+    }
+}
+
+// WinUI 3 NumberBox for CPS with inline unit, bottom accent focus indicator,
+// keyboard stepping (Up/Down ±1, Shift+Up/Down ±10), and integrated - / + buttons.
+component FluentNumberBox {
+    in-out property <int> value: 10;
+    in property <int> minimum: 1;
+    in property <int> maximum: 500;
+
+    callback edited(value: int);
+    callback committed();
+
+    width: 136px;
+    height: 32px;
+    horizontal-stretch: 0;
+    forward-focus: input;
+
+    accessible-role: spinbox;
+    accessible-label: "Clicks per second";
+    accessible-value: root.value;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-value-step: 1;
+    accessible-action-increment => {
+        root.step(1, true);
+    }
+    accessible-action-decrement => {
+        root.step(-1, true);
+    }
+    accessible-action-set-value(v) => {
+        if v.is-float() {
+            root.apply-value(Math.round(v.to-float()), true);
+        }
+    }
 
     function sync-input-text(place-cursor-end: bool) {
         input.text = root.value;
@@ -204,420 +297,181 @@ component RateModule inherits Rectangle {
         root.apply-value(root.value + delta, should-commit);
     }
 
-    function scrub-to(mouse-x: length, track-width: length) {
-        if track-width <= 0px {
-            return;
-        }
-        let t = Math.clamp(mouse-x / track-width, 0.0, 1.0);
-        let mapped = Math.round(root.minimum + root.span * t * t);
-        root.apply-value(mapped, false);
-    }
-
     changed value => {
         if !input.has-focus || !input.text.is-float() || Math.round(input.text.to-float()) != root.value {
             root.sync-input-text(input.has-focus);
         }
     }
 
-    border-radius: Theme.radius-card;
-    border-width: 1px;
-    border-color: Theme.border;
-    background: Theme.surface;
+    Rectangle {
+        border-radius: Fluent.radius-control;
+        border-width: 1px;
+        border-color: Fluent.control-stroke;
+        background: input.has-focus ? Fluent.input-active : (box-touch.has-hover ? Fluent.control-hover : Fluent.control);
 
-    // 1px inset keeps every child zone strictly inside the outer hairline border.
-    VerticalLayout {
-        padding: 1px;
+        box-touch := TouchArea {
+            mouse-cursor: text;
+            clicked => {
+                input.focus();
+            }
+            scroll-event(event) => {
+                if event.delta-y > 0 {
+                    root.step(1, false);
+                    return accept;
+                }
+                if event.delta-y < 0 {
+                    root.step(-1, false);
+                    return accept;
+                }
+                reject
+            }
+        }
 
-        // Zone 1: Hairline-split telemetry & direct input row.
         HorizontalLayout {
-            // Left cell: Click rate input + joined [- | +] stepper.
-            Rectangle {
-                horizontal-stretch: 62;
+            padding-left: 10px;
+            padding-right: 3px;
+            padding-top: 3px;
+            padding-bottom: 3px;
+            spacing: 2px;
 
-                TouchArea {
-                    scroll-event(event) => {
-                        if event.delta-y > 0 {
-                            root.step(1, false);
-                            return accept;
-                        }
-                        if event.delta-y < 0 {
-                            root.step(-1, false);
-                            return accept;
-                        }
-                        reject
-                    }
-                }
+            input := TextInput {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                horizontal-alignment: left;
+                single-line: true;
+                input-type: InputType.number;
+                text: root.value;
+                font-size: 14px;
+                font-weight: FontWeight.semi-bold;
+                color: Fluent.text-primary;
+                selection-background-color: Palette.selection-background;
+                selection-foreground-color: Palette.selection-foreground;
+                accessible-role: none;
 
-                VerticalLayout {
-                    padding-left: 11px;
-                    padding-right: 11px;
-                    padding-top: 9px;
-                    padding-bottom: 10px;
-                    spacing: 6px;
-
-                    HorizontalLayout {
-                        Text {
-                            text: "Click rate";
-                            font-size: 11.5px;
-                            font-weight: FontWeight.medium;
-                            color: Theme.ink-secondary;
-                            horizontal-stretch: 1;
-                        }
-                        Text {
-                            text: root.minimum + "–" + root.maximum;
-                            font-size: 11px;
-                            color: Theme.ink-tertiary;
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 6px;
-                        height: 32px;
-
-                        // Inset numeric well with inline unit suffix.
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-width: 90px;
-                            border-radius: Theme.radius-control;
-                            border-width: input.has-focus ? 1.5px : 1px;
-                            border-color: input.has-focus ? Theme.accent : (well-touch.has-hover ? Theme.border-strong : Theme.border);
-                            background: Theme.well;
-
-                            accessible-role: spinbox;
-                            accessible-label: "Clicks per second";
-                            accessible-value: root.value;
-                            accessible-value-minimum: root.minimum;
-                            accessible-value-maximum: root.maximum;
-                            accessible-value-step: 1;
-                            accessible-action-increment => {
-                                root.step(1, true);
-                            }
-                            accessible-action-decrement => {
-                                root.step(-1, true);
-                            }
-                            accessible-action-set-value(v) => {
-                                if v.is-float() {
-                                    root.apply-value(Math.round(v.to-float()), true);
-                                }
-                            }
-
-                            well-touch := TouchArea {
-                                mouse-cursor: text;
-                                clicked => {
-                                    input.focus();
-                                }
-                            }
-
-                            HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 9px;
-                                spacing: 4px;
-
-                                input := TextInput {
-                                    horizontal-stretch: 1;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: left;
-                                    single-line: true;
-                                    input-type: InputType.number;
-                                    text: root.value;
-                                    font-size: 17px;
-                                    font-weight: FontWeight.semi-bold;
-                                    color: Theme.ink-primary;
-                                    selection-background-color: Theme.selection-bg;
-                                    selection-foreground-color: Theme.selection-fg;
-                                    accessible-role: none;
-
-                                    key-pressed(event) => {
-                                        if event.text == Key.UpArrow {
-                                            root.step(event.modifiers.shift ? 10 : 1, false);
-                                            return accept;
-                                        }
-                                        if event.text == Key.DownArrow {
-                                            root.step(event.modifiers.shift ? -10 : -1, false);
-                                            return accept;
-                                        }
-                                        reject
-                                    }
-
-                                    edited => {
-                                        if self.text == "" {
-                                            return;
-                                        }
-                                        if !self.text.is-float() {
-                                            root.sync-input-text(true);
-                                            return;
-                                        }
-                                        let parsed = Math.round(self.text.to-float());
-                                        if parsed > root.maximum {
-                                            root.apply-value(root.maximum, false);
-                                        } else if parsed >= root.minimum && parsed != root.value {
-                                            root.value = parsed;
-                                            root.edited(parsed);
-                                        }
-                                    }
-
-                                    accepted => {
-                                        root.sync-input-text(true);
-                                        root.committed();
-                                    }
-
-                                    changed has-focus => {
-                                        if !self.has-focus {
-                                            root.sync-input-text(false);
-                                            root.committed();
-                                        }
-                                    }
-                                }
-
-                                Text {
-                                    text: "CPS";
-                                    font-size: 11px;
-                                    font-weight: FontWeight.medium;
-                                    vertical-alignment: center;
-                                    color: Theme.ink-tertiary;
-                                }
-                            }
-                        }
-
-                        // Joined hairline stepper capsule [- | +].
-                        Rectangle {
-                            width: 60px;
-                            border-radius: Theme.radius-control;
-                            border-width: 1px;
-                            border-color: Theme.border;
-                            background: Theme.well;
-
-                            HorizontalLayout {
-                                padding: 1px;
-
-                                // Decrement button
-                                Rectangle {
-                                    horizontal-stretch: 1;
-                                    border-top-left-radius: 5px;
-                                    border-bottom-left-radius: 5px;
-                                    background: root.value <= root.minimum ? transparent : (dec-touch.pressed ? Theme.elevated-hover : (dec-touch.has-hover ? Theme.elevated : transparent));
-
-                                    dec-touch := TouchArea {
-                                        enabled: root.value > root.minimum;
-                                        mouse-cursor: pointer;
-                                        clicked => {
-                                            root.step(-1, true);
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        width: 8px;
-                                        height: 1.5px;
-                                        border-radius: 0.75px;
-                                        background: root.value <= root.minimum ? Theme.ink-tertiary : (dec-touch.has-hover ? Theme.ink-primary : Theme.ink-secondary);
-                                    }
-                                }
-
-                                Rectangle {
-                                    width: 1px;
-                                    background: Theme.border;
-                                }
-
-                                // Increment button
-                                Rectangle {
-                                    horizontal-stretch: 1;
-                                    border-top-right-radius: 5px;
-                                    border-bottom-right-radius: 5px;
-                                    background: root.value >= root.maximum ? transparent : (inc-touch.pressed ? Theme.elevated-hover : (inc-touch.has-hover ? Theme.elevated : transparent));
-
-                                    inc-touch := TouchArea {
-                                        enabled: root.value < root.maximum;
-                                        mouse-cursor: pointer;
-                                        clicked => {
-                                            root.step(1, true);
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        width: 8px;
-                                        height: 1.5px;
-                                        border-radius: 0.75px;
-                                        background: root.value >= root.maximum ? Theme.ink-tertiary : (inc-touch.has-hover ? Theme.ink-primary : Theme.ink-secondary);
-                                    }
-
-                                    Rectangle {
-                                        width: 1.5px;
-                                        height: 8px;
-                                        border-radius: 0.75px;
-                                        background: root.value >= root.maximum ? Theme.ink-tertiary : (inc-touch.has-hover ? Theme.ink-primary : Theme.ink-secondary);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Vertical hairline dividing rate control from interval readout.
-            Rectangle {
-                width: 1px;
-                background: Theme.border;
-            }
-
-            // Right cell: Nominal interval readout.
-            Rectangle {
-                horizontal-stretch: 38;
-
-                VerticalLayout {
-                    padding-left: 11px;
-                    padding-right: 11px;
-                    padding-top: 9px;
-                    padding-bottom: 10px;
-                    spacing: 6px;
-
-                    HorizontalLayout {
-                        Text {
-                            text: "Interval";
-                            font-size: 11.5px;
-                            font-weight: FontWeight.medium;
-                            color: Theme.ink-secondary;
-                            horizontal-stretch: 1;
-                        }
-                        Text {
-                            text: "nominal";
-                            font-size: 11px;
-                            color: Theme.ink-tertiary;
-                        }
-                    }
-
-                    HorizontalLayout {
-                        height: 32px;
-                        Text {
-                            text: root.target-interval;
-                            font-size: 17px;
-                            font-weight: FontWeight.semi-bold;
-                            vertical-alignment: center;
-                            color: Theme.ink-primary;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Horizontal hairline above interactive cadence meter.
-        Rectangle {
-            height: 1px;
-            background: Theme.border;
-        }
-
-        // Zone 2: Interactive 48-bar perceptual cadence meter / scrubber.
-        Rectangle {
-            height: 34px;
-            background: meter-touch.has-hover ? Theme.surface-hover : transparent;
-
-            Rectangle {
-                x: 11px;
-                y: 6px;
-                width: parent.width - 22px;
-                height: 21px;
-
-                HorizontalLayout {
-                    spacing: 3px;
-
-                    for i in root.bar-count: Rectangle {
-                        horizontal-stretch: 1;
-                        height: parent.height;
-
-                        private property <float> frac: i / (root.bar-count - 1);
-                        private property <length> bar-h: 7px + 13px * frac;
-                        private property <bool> lit: i <= root.active-bar;
-                        private property <bool> head: i == root.active-bar;
-
-                        Rectangle {
-                            width: parent.width;
-                            height: parent.head ? min(parent.height, parent.bar-h + 1px) : parent.bar-h;
-                            y: parent.height - self.height;
-                            border-radius: 1.5px;
-                            background: !parent.lit ? Theme.meter-inactive : (parent.head ? (root.running ? Theme.running : Theme.ink-primary) : (root.running ? Theme.running.with-alpha(0.42 + 0.45 * parent.frac) : Theme.accent.with-alpha(0.42 + 0.52 * parent.frac)));
-                        }
-                    }
-                }
-            }
-
-            meter-touch := TouchArea {
-                mouse-cursor: pointer;
-
-                pointer-event(event) => {
-                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
-                        root.scrub-to(self.mouse-x - 11px, self.width - 22px);
-                    } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) || event.kind == PointerEventKind.cancel {
-                        root.committed();
-                    }
-                }
-
-                moved => {
-                    if self.pressed {
-                        root.scrub-to(self.mouse-x - 11px, self.width - 22px);
-                    }
-                }
-
-                scroll-event(event) => {
-                    if event.delta-y > 0 {
-                        root.step(1, false);
+                key-pressed(event) => {
+                    if event.text == Key.UpArrow {
+                        root.step(event.modifiers.shift ? 10 : 1, false);
                         return accept;
                     }
-                    if event.delta-y < 0 {
-                        root.step(-1, false);
+                    if event.text == Key.DownArrow {
+                        root.step(event.modifiers.shift ? -10 : -1, false);
                         return accept;
                     }
                     reject
                 }
-            }
-        }
 
-        // Horizontal hairline above quick-select preset strip.
-        Rectangle {
-            height: 1px;
-            background: Theme.border;
-        }
-
-        // Zone 3: Compact segmented CPS preset strip.
-        Rectangle {
-            height: 32px;
-            border-bottom-left-radius: 9px;
-            border-bottom-right-radius: 9px;
-            background: Theme.well;
-
-            HorizontalLayout {
-                padding: 3px;
-                spacing: 3px;
-
-                for preset in root.presets: Rectangle {
-                    horizontal-stretch: 1;
-                    border-radius: 6px;
-                    border-width: root.value == preset ? 1px : 0px;
-                    border-color: root.running ? Theme.running-border : Theme.border-strong;
-                    background: root.value == preset ? (root.running ? Theme.running-soft : Theme.elevated) : (preset-touch.pressed ? Theme.elevated-hover : (preset-touch.has-hover ? Theme.surface-hover : transparent));
-
-                    preset-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            root.apply-value(preset, true);
-                        }
+                edited => {
+                    if self.text == "" {
+                        return;
                     }
+                    if !self.text.is-float() {
+                        root.sync-input-text(true);
+                        return;
+                    }
+                    let parsed = Math.round(self.text.to-float());
+                    if parsed > root.maximum {
+                        root.apply-value(root.maximum, false);
+                    } else if parsed >= root.minimum && parsed != root.value {
+                        root.value = parsed;
+                        root.edited(parsed);
+                    }
+                }
 
-                    Text {
-                        text: preset;
-                        font-size: 11.5px;
-                        font-weight: root.value == preset ? FontWeight.semi-bold : FontWeight.medium;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        color: root.value == preset ? (root.running ? Theme.running-ink : Theme.ink-primary) : (preset-touch.has-hover ? Theme.ink-primary : Theme.ink-secondary);
+                accepted => {
+                    root.sync-input-text(true);
+                    root.committed();
+                }
+
+                changed has-focus => {
+                    if !self.has-focus {
+                        root.sync-input-text(false);
+                        root.committed();
                     }
                 }
             }
+
+            Text {
+                text: "CPS";
+                font-size: 12px;
+                y: 1px;
+                vertical-alignment: center;
+                color: Fluent.text-tertiary;
+            }
+
+            Rectangle {
+                width: 4px;
+            }
+
+            // Decrement button
+            Rectangle {
+                width: 26px;
+                height: 26px;
+                border-radius: 3px;
+                background: root.value <= root.minimum ? transparent : (dec-touch.pressed ? Fluent.subtle-pressed : (dec-touch.has-hover ? Fluent.subtle-hover : transparent));
+
+                dec-touch := TouchArea {
+                    enabled: root.value > root.minimum;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.step(-1, true);
+                    }
+                }
+
+                Rectangle {
+                    width: 8px;
+                    height: 1.25px;
+                    border-radius: 0.6px;
+                    background: root.value <= root.minimum ? Fluent.text-disabled : Fluent.text-secondary;
+                }
+            }
+
+            // Increment button
+            Rectangle {
+                width: 26px;
+                height: 26px;
+                border-radius: 3px;
+                background: root.value >= root.maximum ? transparent : (inc-touch.pressed ? Fluent.subtle-pressed : (inc-touch.has-hover ? Fluent.subtle-hover : transparent));
+
+                inc-touch := TouchArea {
+                    enabled: root.value < root.maximum;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.step(1, true);
+                    }
+                }
+
+                Rectangle {
+                    width: 8px;
+                    height: 1.25px;
+                    border-radius: 0.6px;
+                    background: root.value >= root.maximum ? Fluent.text-disabled : Fluent.text-secondary;
+                }
+
+                Rectangle {
+                    width: 1.25px;
+                    height: 8px;
+                    border-radius: 0.6px;
+                    background: root.value >= root.maximum ? Fluent.text-disabled : Fluent.text-secondary;
+                }
+            }
+        }
+
+        // WinUI 3 bottom border: 1px stronger bevel at rest, 2px accent bar on focus.
+        Rectangle {
+            x: 2px;
+            y: parent.height - self.height;
+            width: parent.width - 4px;
+            height: input.has-focus ? 2px : 1px;
+            border-radius: 1px;
+            background: input.has-focus ? Palette.accent-background : Fluent.control-bottom-stroke;
         }
     }
 }
 
-// Compact global hotkey card: shows the active shortcut as keycaps and expands
-// cleanly inside the same container while recording a new combination.
-component HotkeyCard {
+// Interactive WinUI 3 settings row for the global toggle hotkey.
+// Recording prompts and validation errors occupy the row's subtitle line
+// cleanly without jarring layout shifts.
+component HotkeySettingsRow {
     in property <[string]> keys;
     in property <string> display;
     in-out property <bool> recording;
@@ -643,203 +497,128 @@ component HotkeyCard {
     }
 
     Rectangle {
-        border-radius: Theme.radius-card;
-        border-width: 1px;
-        border-color: root.recording ? (root.problem != "" ? Theme.danger : Theme.accent) : (scope.has-focus ? Theme.accent : (touch.has-hover ? Theme.border-strong : Theme.border));
-        background: !root.recording && touch.has-hover ? Theme.surface-hover : Theme.surface;
+        border-bottom-left-radius: 7px;
+        border-bottom-right-radius: 7px;
+        background: root.recording ? Fluent.card-secondary : (touch.pressed ? Fluent.subtle-pressed : (touch.has-hover ? Fluent.subtle-hover : transparent));
 
-        // 1px inset keeps the recording footer strictly inside the outer border.
-        VerticalLayout {
-            padding: 1px;
-
-            // Primary row (always visible)
-            Rectangle {
-                height: 42px;
-
-                // FocusScope wraps TouchArea so pointer clicks reach it cleanly.
-                scope := FocusScope {
-                    touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            scope.focus();
-                            root.set-recording(true);
-                        }
-                    }
-
-                    changed has-focus => {
-                        if !self.has-focus {
-                            root.set-recording(false);
-                        }
-                    }
-
-                    key-pressed(event) => {
-                        if !root.recording {
-                            if (event.text == Key.Space || event.text == Key.Return) && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta {
-                                root.set-recording(true);
-                                return accept;
-                            }
-                            return reject;
-                        }
-                        if event.repeat {
-                            return accept;
-                        }
-                        if event.text == Key.Escape && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta {
-                            root.set-recording(false);
-                            return accept;
-                        }
-                        if event.text == Key.Shift || event.text == Key.ShiftR || event.text == Key.Control || event.text == Key.ControlR || event.text == Key.Alt || event.text == Key.AltGr || event.text == Key.Meta || event.text == Key.MetaR || event.text == Key.CapsLock {
-                            return accept;
-                        }
-                        root.captured(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
-                        accept
-                    }
-                }
-
-                HorizontalLayout {
-                    padding-left: 11px;
-                    padding-right: 11px;
-                    spacing: 8px;
-
-                    // Crisp monochrome keyboard glyph
-                    Path {
-                        width: 15px;
-                        height: 12px;
-                        y: (parent.height - self.height) / 2;
-                        viewbox-x: 0;
-                        viewbox-y: 0;
-                        viewbox-width: 16;
-                        viewbox-height: 12;
-                        stroke: root.recording ? (root.problem != "" ? Theme.danger : Theme.accent) : Theme.ink-secondary;
-                        stroke-width: 1.3px;
-                        commands: "M 2 1 H 14 Q 15 1 15 2 V 10 Q 15 11 14 11 H 2 Q 1 11 1 10 V 2 Q 1 1 2 1 Z M 3.5 4.2 H 4.8 M 7.2 4.2 H 8.8 M 11.2 4.2 H 12.5 M 4.5 7.8 H 11.5";
-                    }
-
-                    Text {
-                        text: "Hotkey";
-                        font-size: 12.5px;
-                        font-weight: FontWeight.medium;
-                        vertical-alignment: center;
-                        color: Theme.ink-primary;
-                    }
-
-                    Rectangle {
-                        horizontal-stretch: 1;
-                    }
-
-                    if !root.recording: HorizontalLayout {
-                        spacing: 8px;
-                        alignment: end;
-
-                        HorizontalLayout {
-                            spacing: 4px;
-
-                            for key in root.keys: KeyCap {
-                                y: (parent.height - self.height) / 2;
-                                text: key;
-                            }
-
-                            if root.keys.length == 0: Text {
-                                text: "Unbound";
-                                font-size: 12px;
-                                vertical-alignment: center;
-                                color: Theme.ink-tertiary;
-                            }
-                        }
-
-                        Rectangle {
-                            width: 1px;
-                            height: 14px;
-                            y: (parent.height - self.height) / 2;
-                            background: Theme.border;
-                        }
-
-                        Text {
-                            text: "Edit";
-                            font-size: 11.5px;
-                            font-weight: FontWeight.medium;
-                            vertical-alignment: center;
-                            color: touch.has-hover ? Theme.ink-primary : Theme.ink-secondary;
-                        }
-                    }
-
-                    if root.recording: HorizontalLayout {
-                        spacing: 8px;
-                        alignment: end;
-
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Rectangle {
-                                width: 6px;
-                                height: 6px;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: 3px;
-                                background: root.problem != "" ? Theme.danger : Theme.accent;
-                            }
-                            Text {
-                                text: "Press shortcut…";
-                                font-size: 12px;
-                                font-weight: FontWeight.medium;
-                                vertical-alignment: center;
-                                color: root.problem != "" ? Theme.danger : Theme.accent;
-                            }
-                        }
-
-                        // Clickable Cancel pill sits above the row TouchArea.
-                        Rectangle {
-                            width: cancel-label.preferred-width + 14px;
-                            height: 22px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 5px;
-                            border-width: 1px;
-                            border-color: Theme.border-strong;
-                            background: cancel-touch.pressed ? Theme.elevated-hover : (cancel-touch.has-hover ? Theme.elevated : Theme.well);
-
-                            cancel-touch := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    root.set-recording(false);
-                                }
-                            }
-
-                            cancel-label := Text {
-                                text: "Esc";
-                                font-size: 11px;
-                                font-weight: FontWeight.medium;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                color: cancel-touch.has-hover ? Theme.ink-primary : Theme.ink-secondary;
-                            }
-                        }
-                    }
+        // FocusScope wraps TouchArea so clicks reach it cleanly.
+        scope := FocusScope {
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    scope.focus();
+                    root.set-recording(true);
                 }
             }
 
-            // Inline recording guidance or validation refusal
+            changed has-focus => {
+                if !self.has-focus {
+                    root.set-recording(false);
+                }
+            }
+
+            key-pressed(event) => {
+                if !root.recording {
+                    if (event.text == Key.Space || event.text == Key.Return) && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta {
+                        root.set-recording(true);
+                        return accept;
+                    }
+                    return reject;
+                }
+                if event.repeat {
+                    return accept;
+                }
+                if event.text == Key.Escape && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta {
+                    root.set-recording(false);
+                    return accept;
+                }
+                if event.text == Key.Shift || event.text == Key.ShiftR || event.text == Key.Control || event.text == Key.ControlR || event.text == Key.Alt || event.text == Key.AltGr || event.text == Key.Meta || event.text == Key.MetaR || event.text == Key.CapsLock {
+                    return accept;
+                }
+                root.captured(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
+                accept
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: Fluent.pad-card-x;
+            padding-right: Fluent.pad-card-x;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            spacing: 12px;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+
+                Text {
+                    text: "Toggle hotkey";
+                    font-size: 14px;
+                    font-weight: FontWeight.normal;
+                    color: Fluent.text-primary;
+                }
+
+                Text {
+                    text: !root.recording ? "Click to change" : (root.problem != "" ? root.problem : "Press a shortcut (Ctrl/Alt + key, or F1-F24)");
+                    wrap: word-wrap;
+                    font-size: 12px;
+                    color: !root.recording ? Fluent.text-secondary : (root.problem != "" ? Fluent.critical-text : Palette.accent-background);
+                }
+            }
+
+            if !root.recording: HorizontalLayout {
+                spacing: 4px;
+                alignment: end;
+
+                for key in root.keys: KeyCap {
+                    y: (parent.height - self.height) / 2;
+                    text: key;
+                }
+
+                if root.keys.length == 0: Text {
+                    text: "None";
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    color: Fluent.text-tertiary;
+                }
+            }
+
+            // Explicit Cancel button sits above the row TouchArea while recording.
             if root.recording: Rectangle {
-                height: 1px;
-                background: root.problem != "" ? Theme.danger-border : Theme.accent-border;
-            }
+                width: cancel-label.preferred-width + 20px;
+                height: 28px;
+                y: (parent.height - self.height) / 2;
+                border-radius: Fluent.radius-control;
+                border-width: 1px;
+                border-color: Fluent.control-stroke;
+                background: cancel-touch.pressed ? Fluent.control-pressed : (cancel-touch.has-hover ? Fluent.control-hover : Fluent.control);
 
-            if root.recording: Rectangle {
-                border-bottom-left-radius: 9px;
-                border-bottom-right-radius: 9px;
-                background: root.problem != "" ? Theme.danger-soft : Theme.accent-soft;
-
-                HorizontalLayout {
-                    padding-left: 11px;
-                    padding-right: 11px;
-                    padding-top: 7px;
-                    padding-bottom: 7px;
-                    spacing: 7px;
-
-                    Text {
-                        text: root.problem != "" ? root.problem : "F1–F24 solo, or hold Ctrl / Alt + key.";
-                        wrap: word-wrap;
-                        font-size: 11.5px;
-                        color: root.problem != "" ? Theme.danger : Theme.ink-secondary;
+                cancel-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.set-recording(false);
                     }
                 }
+
+                cancel-label := Text {
+                    text: "Cancel";
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    color: Fluent.text-primary;
+                }
             }
+        }
+
+        // Crisp 2px WinUI bottom accent bar when focused or recording.
+        if root.recording || scope.has-focus: Rectangle {
+            x: 8px;
+            y: parent.height - 2px;
+            width: parent.width - 16px;
+            height: 2px;
+            border-radius: 1px;
+            background: root.problem != "" ? Fluent.critical-text : Palette.accent-background;
         }
     }
 }
@@ -847,9 +626,10 @@ component HotkeyCard {
 export component MainWindow inherits Window {
     title: "SinClicker";
     icon: @image-url("icon.png");
-    preferred-width: 392px;
-    min-width: 368px;
-    background: Theme.canvas;
+    default-font-family: "Segoe UI Variable Text";
+    preferred-width: 368px;
+    min-width: 348px;
+    background: Fluent.canvas;
 
     in property <bool> running: false;
     in property <string> input-error: "";
@@ -876,6 +656,8 @@ export component MainWindow inherits Window {
     callback hotkey-captured(text: string, ctrl: bool, alt: bool, shift: bool, meta: bool);
     callback hotkey-recording-changed(recording: bool);
 
+    private property <[int]> presets: [1, 10, 25, 50, 100, 250, 500];
+
     changed hotkey-recording => {
         hotkey-problem = "";
         hotkey-recording-changed(hotkey-recording);
@@ -886,83 +668,42 @@ export component MainWindow inherits Window {
         spacing: 8px;
         alignment: start;
 
-        // 1. Command strip: live status on the left, compact high-contrast
-        // Start/Stop action on the right. Neutral card surface keeps the Stop
-        // button crisp without red-on-green clash while running.
+        // 1. Primary Control Card (WinUI 3 SettingsCard pattern).
         Rectangle {
-            height: 52px;
-            border-radius: Theme.radius-card;
+            border-radius: Fluent.radius-card;
             border-width: 1px;
-            border-color: root.running ? Theme.running-border : Theme.border;
-            background: Theme.surface;
+            border-color: Fluent.card-stroke;
+            background: Fluent.card;
 
+            // 1px inset matches the grouped card below so left and right
+            // columns align to the exact pixel across the whole window.
             HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 10px;
-                spacing: 10px;
+                padding-left: Fluent.pad-card-x + 1px;
+                padding-right: Fluent.pad-card-x + 1px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 12px;
 
-                // Status indicator ring + core dot
-                Rectangle {
-                    width: 18px;
-                    height: 18px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 9px;
-                    background: root.running ? Theme.running.with-alpha(0.20) : Theme.elevated;
-
-                    Rectangle {
-                        width: 7px;
-                        height: 7px;
-                        border-radius: 3.5px;
-                        background: root.running ? Theme.running : Theme.ink-tertiary;
-                    }
-                }
-
-                // Live state + concise context line
                 VerticalLayout {
                     horizontal-stretch: 1;
                     alignment: center;
-                    spacing: 1px;
+                    spacing: 2px;
 
-                    HorizontalLayout {
-                        alignment: start;
-                        spacing: 7px;
-
-                        Text {
-                            text: root.running ? "Clicking" : "Stopped";
-                            font-size: 13.5px;
-                            font-weight: FontWeight.semi-bold;
-                            vertical-alignment: center;
-                            color: root.running ? Theme.running-ink : Theme.ink-primary;
-                        }
-
-                        if root.running: Rectangle {
-                            width: live-tag.preferred-width + 10px;
-                            height: 17px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 4px;
-                            border-width: 1px;
-                            border-color: Theme.running-border;
-                            background: Theme.running-soft;
-
-                            live-tag := Text {
-                                text: "Live";
-                                font-size: 10px;
-                                font-weight: FontWeight.semi-bold;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                color: Theme.running-ink;
-                            }
-                        }
+                    Text {
+                        text: root.running ? "Clicking" : "Stopped";
+                        font-size: 14px;
+                        font-weight: FontWeight.semi-bold;
+                        color: root.running ? Fluent.success-text : Fluent.text-primary;
                     }
 
                     Text {
-                        text: root.running ? (root.cps + " CPS · " + root.target-interval + " nominal") : "Left click at pointer";
-                        font-size: 11.5px;
-                        color: Theme.ink-secondary;
+                        text: root.running ? (root.cps + " CPS (" + root.target-interval + " interval)") : ("Ready at " + root.cps + " CPS");
+                        font-size: 12px;
+                        color: Fluent.text-secondary;
                     }
                 }
 
-                ActionButton {
+                FluentActionButton {
                     y: (parent.height - self.height) / 2;
                     running: root.running;
                     clicked => {
@@ -972,65 +713,175 @@ export component MainWindow inherits Window {
             }
         }
 
-        // Inline error alert (clicker, hotkey registration, or persistence).
+        // WinUI 3 InfoBar for clicker, hotkey, or persistence failures.
         if root.input-error != "": Rectangle {
-            border-radius: 8px;
+            border-radius: Fluent.radius-card;
             border-width: 1px;
-            border-color: Theme.danger-border;
-            background: Theme.danger-soft;
+            border-color: Fluent.critical-stroke;
+            background: Fluent.critical-bg;
 
             HorizontalLayout {
-                padding-left: 11px;
-                padding-right: 11px;
-                padding-top: 8px;
-                padding-bottom: 8px;
-                spacing: 8px;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 9px;
+                padding-bottom: 9px;
+                spacing: 10px;
 
+                // Crisp WinUI Critical circle-X glyph
                 Rectangle {
-                    width: 6px;
-                    height: 6px;
-                    y: 5px;
-                    border-radius: 3px;
-                    background: Theme.danger;
+                    width: 16px;
+                    height: 16px;
+                    y: 1px;
+                    border-radius: 8px;
+                    background: Fluent.critical-text;
+
+                    Path {
+                        width: 8px;
+                        height: 8px;
+                        x: 4px;
+                        y: 4px;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: 8;
+                        viewbox-height: 8;
+                        stroke: Fluent.critical-icon-fg;
+                        stroke-width: 1.5px;
+                        commands: "M 1.5 1.5 L 6.5 6.5 M 6.5 1.5 L 1.5 6.5";
+                    }
                 }
 
                 Text {
                     horizontal-stretch: 1;
                     text: root.input-error;
                     wrap: word-wrap;
-                    font-size: 11.5px;
-                    color: Theme.ink-primary;
+                    font-size: 12px;
+                    color: Fluent.text-primary;
                 }
             }
         }
 
-        // 2. Click rate, interval telemetry, cadence scrubber & quick presets.
-        RateModule {
-            value <=> root.cps;
-            minimum: root.min-cps;
-            maximum: root.max-cps;
-            target-interval: root.target-interval;
-            running: root.running;
-            edited(v) => {
-                root.cps-changed(v);
-            }
-            committed => {
-                root.cps-committed();
-            }
-        }
+        // 2. Unified Settings Card (Click rate + Toggle hotkey with 1px WinUI divider).
+        Rectangle {
+            border-radius: Fluent.radius-card;
+            border-width: 1px;
+            border-color: Fluent.card-stroke;
+            background: Fluent.card;
 
-        // 3. Global toggle hotkey binding strip.
-        HotkeyCard {
-            keys: root.hotkey-keys;
-            display: root.hotkey-display;
-            recording <=> root.hotkey-recording;
-            problem: root.hotkey-problem;
-            captured(text, ctrl, alt, shift, meta) => {
-                root.hotkey-captured(text, ctrl, alt, shift, meta);
-            }
-            recording-changed(value) => {
-                root.hotkey-problem = "";
-                root.hotkey-recording-changed(value);
+            VerticalLayout {
+                padding: 1px;
+
+                // Click rate section
+                VerticalLayout {
+                    padding-left: Fluent.pad-card-x;
+                    padding-right: Fluent.pad-card-x;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 6px;
+
+                    HorizontalLayout {
+                        spacing: 12px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+
+                            Text {
+                                text: "Click rate";
+                                font-size: 14px;
+                                font-weight: FontWeight.normal;
+                                color: Fluent.text-primary;
+                            }
+
+                            Text {
+                                text: root.target-interval + " per click";
+                                font-size: 12px;
+                                color: Fluent.text-secondary;
+                            }
+                        }
+
+                        FluentNumberBox {
+                            y: (parent.height - self.height) / 2;
+                            value <=> root.cps;
+                            minimum: root.min-cps;
+                            maximum: root.max-cps;
+                            edited(v) => {
+                                root.cps-changed(v);
+                            }
+                            committed => {
+                                root.cps-committed();
+                            }
+                        }
+                    }
+
+                    FluentRateSlider {
+                        value <=> root.cps;
+                        minimum: root.min-cps;
+                        maximum: root.max-cps;
+                        edited(v) => {
+                            root.cps-changed(v);
+                        }
+                        committed => {
+                            root.cps-committed();
+                        }
+                    }
+
+                    // Quiet Fluent preset buttons aligned with the slider edges.
+                    HorizontalLayout {
+                        spacing: 4px;
+
+                        for preset in root.presets: Rectangle {
+                            horizontal-stretch: 1;
+                            height: 24px;
+                            border-radius: Fluent.radius-control;
+                            border-width: 1px;
+                            border-color: root.cps == preset ? Fluent.control-stroke : transparent;
+                            background: root.cps == preset ? Fluent.control : (preset-touch.pressed ? Fluent.subtle-pressed : (preset-touch.has-hover ? Fluent.subtle-hover : transparent));
+
+                            preset-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    let changed = root.cps != preset;
+                                    root.cps = preset;
+                                    if changed {
+                                        root.cps-changed(preset);
+                                    }
+                                    root.cps-committed();
+                                }
+                            }
+
+                            Text {
+                                text: preset;
+                                font-size: 12px;
+                                font-weight: root.cps == preset ? FontWeight.semi-bold : FontWeight.normal;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                color: root.cps == preset ? Fluent.text-primary : (preset-touch.has-hover ? Fluent.text-primary : Fluent.text-secondary);
+                            }
+                        }
+                    }
+                }
+
+                // 1px WinUI card divider
+                Rectangle {
+                    height: 1px;
+                    background: Fluent.divider;
+                }
+
+                // Toggle hotkey row
+                HotkeySettingsRow {
+                    keys: root.hotkey-keys;
+                    display: root.hotkey-display;
+                    recording <=> root.hotkey-recording;
+                    problem: root.hotkey-problem;
+                    captured(text, ctrl, alt, shift, meta) => {
+                        root.hotkey-captured(text, ctrl, alt, shift, meta);
+                    }
+                    recording-changed(value) => {
+                        root.hotkey-problem = "";
+                        root.hotkey-recording-changed(value);
+                    }
+                }
             }
         }
     }
