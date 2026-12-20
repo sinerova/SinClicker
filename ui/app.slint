@@ -199,6 +199,11 @@ component CommandButton {
         border-width: scope.has-focus ? 2px : 1px;
         border-color: scope.has-focus ? Palette.accent-background : (root.running ? (Fluent.dark ? #ffffff1a : #00000018) : (Fluent.dark ? #ffffff22 : #00000024));
         background: root.running ? (touch.pressed ? Fluent.stop-pressed : (touch.has-hover ? Fluent.stop-hover : Fluent.stop-bg)) : (touch.pressed ? Fluent.cta-pressed : (touch.has-hover ? Fluent.cta-hover : Fluent.cta-bg));
+
+        animate background, border-color {
+            duration: 150ms;
+            easing: ease-out;
+        }
     }
 
     scope := FocusScope {
@@ -226,6 +231,11 @@ component CommandButton {
         horizontal-alignment: center;
         vertical-alignment: center;
         color: root.running ? Fluent.stop-fg : Fluent.cta-fg;
+
+        animate color {
+            duration: 150ms;
+            easing: ease-out;
+        }
     }
 }
 
@@ -280,6 +290,19 @@ component RateCard inherits Rectangle {
     private property <float> progress: Math.sqrt(Math.clamp((root.value - root.minimum) / span, 0.0, 1.0));
     private property <int> active-seg: Math.clamp(Math.round(progress * (seg-count - 1)), 0, seg-count - 1);
     private property <[int]> presets: [1, 10, 25, 50, 100, 250, 500];
+
+    // Smoothly transition the running palette on start/stop while keeping
+    // scrubbing and preset switching instantaneous (0ms latency).
+    private property <brush> gauge-fill: root.running ? Fluent.success : Palette.accent-background;
+    private property <color> gauge-head: root.running ? Fluent.success : Fluent.text-primary;
+    private property <color> preset-active-bg: root.running ? Fluent.success-bg : Fluent.elevated;
+    private property <color> preset-active-border: root.running ? Fluent.success-border : Fluent.border-strong;
+    private property <color> preset-active-fg: root.running ? Fluent.success : Fluent.text-primary;
+
+    animate gauge-fill, gauge-head, preset-active-bg, preset-active-border, preset-active-fg {
+        duration: 150ms;
+        easing: ease-out;
+    }
 
     function sync-input-text(place-cursor-end: bool) {
         input.text = root.value;
@@ -656,7 +679,7 @@ component RateCard inherits Rectangle {
                         private property <bool> head: i == root.active-seg;
                         private property <float> ramp: 0.55 + 0.45 * (i / max(1, root.seg-count - 1));
 
-                        background: !lit ? Fluent.gauge-inactive : (head ? (root.running ? Fluent.success : Fluent.text-primary) : (root.running ? Fluent.success.with-alpha(ramp) : Palette.accent-background.with-alpha(ramp)));
+                        background: !lit ? Fluent.gauge-inactive : (head ? root.gauge-head : root.gauge-fill.with-alpha(ramp));
                     }
                 }
 
@@ -707,8 +730,8 @@ component RateCard inherits Rectangle {
                         horizontal-stretch: 1;
                         border-radius: 3.5px;
                         border-width: root.value == preset ? 1px : 0px;
-                        border-color: root.running ? Fluent.success-border : Fluent.border-strong;
-                        background: root.value == preset ? (root.running ? Fluent.success-bg : Fluent.elevated) : (preset-touch.pressed ? Fluent.elevated-pressed : (preset-touch.has-hover ? Fluent.card-hover : transparent));
+                        border-color: root.preset-active-border;
+                        background: root.value == preset ? root.preset-active-bg : (preset-touch.pressed ? Fluent.elevated-pressed : (preset-touch.has-hover ? Fluent.card-hover : transparent));
 
                         preset-touch := TouchArea {
                             mouse-cursor: pointer;
@@ -723,7 +746,7 @@ component RateCard inherits Rectangle {
                             font-weight: root.value == preset ? FontWeight.semi-bold : FontWeight.normal;
                             horizontal-alignment: center;
                             vertical-alignment: center;
-                            color: root.value == preset ? (root.running ? Fluent.success : Fluent.text-primary) : (preset-touch.has-hover ? Fluent.text-primary : Fluent.text-secondary);
+                            color: root.value == preset ? root.preset-active-fg : (preset-touch.has-hover ? Fluent.text-primary : Fluent.text-secondary);
                         }
                     }
                 }
@@ -1014,6 +1037,11 @@ export component MainWindow inherits Window {
             border-color: root.running ? Fluent.success-border : Fluent.border;
             background: Fluent.card;
 
+            animate border-color {
+                duration: 150ms;
+                easing: ease-out;
+            }
+
             // Subtle top surface sheen matching RateCard.
             Rectangle {
                 x: 8px;
@@ -1038,6 +1066,11 @@ export component MainWindow inherits Window {
                     border-color: root.running ? Fluent.success-border : Fluent.border;
                     background: root.running ? Fluent.success-bg : Fluent.trough;
 
+                    animate background, border-color, width {
+                        duration: 150ms;
+                        easing: ease-out;
+                    }
+
                     pill-row := HorizontalLayout {
                         padding-left: 9px;
                         padding-right: 10px;
@@ -1050,6 +1083,11 @@ export component MainWindow inherits Window {
                             y: (parent.height - self.height) / 2;
                             border-radius: 3px;
                             background: root.running ? Fluent.success : Fluent.text-tertiary;
+
+                            animate background {
+                                duration: 150ms;
+                                easing: ease-out;
+                            }
                         }
 
                         Text {
@@ -1058,6 +1096,11 @@ export component MainWindow inherits Window {
                             font-weight: FontWeight.semi-bold;
                             vertical-alignment: center;
                             color: root.running ? Fluent.success : Fluent.text-primary;
+
+                            animate color {
+                                duration: 150ms;
+                                easing: ease-out;
+                            }
                         }
                     }
                 }
