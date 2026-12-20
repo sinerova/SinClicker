@@ -63,7 +63,7 @@ pub enum Command {
 }
 
 /// State reports emitted by the worker back toward the UI thread.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerEvent {
     Started,
     Stopped,
@@ -393,30 +393,23 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn default_cps_is_ten() {
+    fn cps_range_and_clamping() {
+        assert_eq!(MIN_CPS, 1);
+        assert_eq!(MAX_CPS, 500);
         assert_eq!(DEFAULT_CPS, 10);
-        assert_eq!(click_interval_micros(DEFAULT_CPS), 100_000);
-    }
 
-    #[test]
-    fn cps_below_range_is_clamped_up() {
-        assert_eq!(validate_cps(0), 1);
-        assert_eq!(validate_cps(-7), 1);
-        assert_eq!(click_interval_micros(0), 1_000_000);
-    }
-
-    #[test]
-    fn cps_above_range_is_clamped_down() {
-        assert_eq!(validate_cps(501), 500);
-        assert_eq!(validate_cps(10_000), 500);
-        assert_eq!(click_interval_micros(501), 2_000);
-    }
-
-    #[test]
-    fn cps_in_range_is_kept() {
         for cps in [1, 2, 10, 50, 99, 100, 250, 499, 500] {
             assert_eq!(validate_cps(cps), cps);
         }
+        for low in [i32::MIN, -7, -1, 0] {
+            assert_eq!(validate_cps(low), MIN_CPS);
+            assert_eq!(click_interval_micros(low), click_interval_micros(MIN_CPS));
+        }
+        for high in [501, 10_000, i32::MAX] {
+            assert_eq!(validate_cps(high), MAX_CPS);
+            assert_eq!(click_interval_micros(high), click_interval_micros(MAX_CPS));
+        }
+        assert_eq!(click_interval_micros(DEFAULT_CPS), 100_000);
     }
 
     #[test]
@@ -479,7 +472,7 @@ mod tests {
         }
     }
 
-    fn simulate(cps: i32, duration_us: u64, cps_changes: &[(u64, i32)]) -> usize {
+    fn simulate(cps: i32, duration_us: u64) -> usize {
         // A faithful but click-free simulation of the worker loop: it wakes the
         // same way the worker does (immediately when a click is due, otherwise
         // at the next deadline) and counts clicks, without ever calling
@@ -488,12 +481,7 @@ mod tests {
         sched.start(0);
         let mut t = 0;
         let mut clicks = 0usize;
-        let mut change_idx = 0;
         loop {
-            if change_idx < cps_changes.len() && t >= cps_changes[change_idx].0 {
-                sched.set_cps(cps_changes[change_idx].1, t);
-                change_idx += 1;
-            }
             let wait = sched.wait_us(t);
             if wait == 0 {
                 clicks += 1;
@@ -512,41 +500,10 @@ mod tests {
     }
 
     #[test]
-    fn starting_clicks_immediately_then_holds_the_rate() {
-        let clicks = simulate(100, 1_000_000, &[]);
-        assert!(
-            (95..=105).contains(&clicks),
-            "at 100 CPS, one second should yield ~100 clicks, got {clicks}"
-        );
-    }
-
-    #[test]
-    fn the_top_rate_of_500_clicks_per_second_is_scheduled_exactly() {
-        // 500 CPS is the range maximum and its exact 2 ms interval divides
-        // one second evenly, so the schedule is exact (no rounding loss).
-        assert_eq!(click_interval_micros(500), 2_000);
-        let clicks = simulate(500, 1_000_000, &[]);
-        assert_eq!(
-            clicks, 500,
-            "at 500 CPS, one second should yield exactly 500 clicks, got {clicks}"
-        );
-        // A CPS change up to the top of the range applies within one new
-        // (2 ms) interval.
-        let mut sched = ClickScheduler::new(10); // 100 ms interval
-        sched.start(0);
-        sched.advance(0); // click at 0, next deadline 100_000
-        sched.set_cps(500, 20_000);
-        assert_eq!(sched.next_deadline_us(), Some(22_000));
-        assert_eq!(sched.wait_us(20_000), 2_000);
-    }
-
-    #[test]
-    fn low_cps_holds_one_second_per_click() {
-        let clicks = simulate(1, 3_500_000, &[]);
-        assert!(
-            (3..=4).contains(&clicks),
-            "at 1 CPS, 3.5 s should yield 3-4 clicks, got {clicks}"
-        );
+    fn scheduler_holds_target_rate_across_cps_range() {
+        assert_eq!(simulate(1, 3_500_000), 4);
+        assert_eq!(simulate(100, 1_000_000), 100);
+        assert_eq!(simulate(500, 1_000_000), 500);
     }
 
     #[test]
@@ -778,5 +735,116 @@ mod tests {
             quit_at.elapsed() < Duration::from_millis(500),
             "Quit must not be starved by slow clicks"
         );
+    }
+
+    #[test]
+    fn drain_commands_handles_transitions_idempotency_cps_and_quit() {
+        use std::cell::RefCell;
+
+        let (tx, rx) = channel();
+        let mut sched = ClickScheduler::new(10); // 100 ms interval
+        let events = RefCell::new(Vec::<WorkerEvent>::new());
+        let report = |event: WorkerEvent| events.borrow_mut().push(event);
+
+        // Stop while already stopped is a no-op; Start transitions once; a
+        // duplicate Start while running emits nothing extra.
+        tx.send(Command::Stop).unwrap();
+        tx.send(Command::Start).unwrap();
+        tx.send(Command::Start).unwrap();
+        assert!(!drain_commands(&rx, &mut sched, 1_000, &report));
+        assert!(sched.is_running());
+        assert_eq!(sched.next_deadline_us(), Some(1_000));
+        assert_eq!(*events.borrow(), [WorkerEvent::Started]);
+
+        // SetCps while running pulls a long pending deadline earlier.
+        sched.advance(1_000); // next deadline 101_000
+        tx.send(Command::SetCps(100)).unwrap(); // 10 ms interval
+        assert!(!drain_commands(&rx, &mut sched, 11_000, &report));
+        assert_eq!(sched.next_deadline_us(), Some(21_000));
+
+        // Toggle flips running -> stopped (duplicate Stop ignored) -> started.
+        tx.send(Command::Toggle).unwrap();
+        tx.send(Command::Stop).unwrap();
+        tx.send(Command::Toggle).unwrap();
+        assert!(!drain_commands(&rx, &mut sched, 25_000, &report));
+        assert!(sched.is_running());
+        assert_eq!(
+            *events.borrow(),
+            [
+                WorkerEvent::Started,
+                WorkerEvent::Stopped,
+                WorkerEvent::Started,
+            ]
+        );
+
+        // Quit stops clicking, signals exit, and skips any trailing commands.
+        tx.send(Command::Quit).unwrap();
+        tx.send(Command::Start).unwrap();
+        assert!(drain_commands(&rx, &mut sched, 30_000, &report));
+        assert!(!sched.is_running());
+        assert_eq!(events.borrow().len(), 3);
+    }
+
+    #[test]
+    fn worker_handles_toggle_idempotent_commands_and_live_cps_updates() {
+        let source = WakeSource::new();
+        let (cmd_tx, cmd_rx) = channel();
+        let handle = WorkerHandle {
+            tx: cmd_tx,
+            command_event: source.command_event(),
+        };
+        let (event_tx, event_rx) = channel();
+        let (click_tx, click_rx) = channel();
+        let thread = std::thread::spawn(move || {
+            worker_loop(
+                source,
+                cmd_rx,
+                move |e| {
+                    let _ = event_tx.send(e);
+                },
+                1, // 1 s interval so live SetCps speedup is unambiguous
+                move || {
+                    let _ = click_tx.send(());
+                    Ok(())
+                },
+            )
+        });
+
+        let timeout = Duration::from_secs(2);
+
+        // Toggle starts clicking and fires the first click immediately.
+        handle.toggle();
+        assert_eq!(event_rx.recv_timeout(timeout), Ok(WorkerEvent::Started));
+        assert_eq!(click_rx.recv_timeout(timeout), Ok(()));
+
+        // Redundant Start must not emit a duplicate Started event; bumping CPS
+        // from 1 to MAX_CPS while waiting on the 1 s deadline must wake
+        // promptly and fire another click well under 1 s.
+        handle.start();
+        let bumped_at = std::time::Instant::now();
+        handle.set_cps(MAX_CPS);
+        assert_eq!(click_rx.recv_timeout(timeout), Ok(()));
+        assert!(
+            bumped_at.elapsed() < Duration::from_millis(500),
+            "live SetCps increase should wake a 1 s wait promptly"
+        );
+
+        // Toggle stops clicking (the very next event is Stopped, proving the
+        // redundant Start above emitted nothing).
+        handle.toggle();
+        assert_eq!(event_rx.recv_timeout(timeout), Ok(WorkerEvent::Stopped));
+
+        // Redundant Stop while stopped emits nothing; Quit exits cleanly.
+        handle.stop();
+        handle.quit();
+        thread.join().unwrap();
+        assert!(
+            event_rx.try_recv().is_err(),
+            "no stray events should follow Stopped + Quit"
+        );
+
+        // Sending after worker exit is a silent no-op.
+        handle.start();
+        handle.toggle();
     }
 }

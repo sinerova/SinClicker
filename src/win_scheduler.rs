@@ -465,91 +465,11 @@ mod tests {
         );
     }
 
-    /// A CPS change or Quit must be able to wake promptly in every strategy,
-    /// because the command event is what wakes the wait (the channel is only a
-    /// payload pipe). This proves responsiveness of the wake mechanism without
-    /// sending input.
-    #[test]
-    fn the_command_signal_is_immediate_independent_of_deadline() {
-        for _ in 0..5 {
-            let mut src = WakeSource::new();
-            let handle = src.command_event();
-            let thread = std::thread::spawn(move || src.wait_for(2_000_000)); // 2 s
-            std::thread::sleep(Duration::from_millis(15));
-            handle.signal();
-            let woke = thread.join().expect("wait thread must not panic") == Wake::Elapsed;
-            assert!(woke, "signal did not wake the wait");
-        }
-    }
-
-    /// Measures the real wake mechanism at the full 10 ms (100 CPS) interval,
-    /// without sending any input. This is exactly what the old
-    /// `recv_timeout` scheduler failed at, timed end to end on the actual
-    /// backend in use.
-    ///
-    /// It is bounded and cannot hang: the window is fixed at one second of
-    /// elapsed monotonic time, and every `wait_for` call either returns on its
-    /// own deadline, a command signal, or the `MAX_WAIT_MICROS` safety bound,
-    /// so the loop always makes forward progress and stops when the window
-    /// elapses. (On this machine a 10 ms deadline returns in ~10 ms, so the
-    /// probe takes about one second of wall time.)
-    ///
-    /// The assertion is a soft floor (90% of the requested 100/s): a
-    /// high-resolution timer should wake near 100/s; a standard timer (whose
-    /// wakes are quantized to the system timer resolution) is expected to fall
-    /// short — that is the documented, logged limitation of that strategy, and
-    /// a failure here on such a machine is informative about the hardware, not
-    /// a regression in the scheduling math.
-    #[test]
-    fn the_wait_backend_meets_most_of_a_100cps_interval() {
-        const PROBE_US: u64 = 1_000_000; // measure over a one-second window
-        const INTERVAL_US: u64 = 10_000; // 10 ms interval -> 100 CPS target
-        let mut src = WakeSource::new();
-        let window_start = src.now_micros();
-        let mut next_due = window_start; // first deadline is immediate
-        let mut cycles = 0u32;
-        let start = std::time::Instant::now();
-        loop {
-            let now = src.now_micros();
-            // Stop once the one-second window has elapsed.
-            if now.saturating_sub(window_start) >= PROBE_US {
-                break;
-            }
-            if now >= next_due {
-                cycles += 1;
-                next_due = next_due.saturating_add(INTERVAL_US);
-                // Never emit a catch-up burst: roll any lapsed deadlines
-                // forward instead of firing them one by one.
-                while next_due <= src.now_micros() {
-                    next_due = next_due.saturating_add(INTERVAL_US);
-                }
-            } else {
-                assert_eq!(
-                    src.wait_for(next_due - now),
-                    Wake::Elapsed,
-                    "the wait must not fail under normal operation"
-                );
-            }
-        }
-        let took = start.elapsed().as_secs_f64();
-        let effective = cycles as f64 / took;
-        eprintln!(
-            "scheduler-wake probe: {kind:?}, {cycles} cycles in {took:.2?} s \
-             ({effective:.1} wake/s at a 10 ms target)",
-            kind = src.timer_kind()
-        );
-        assert!(
-            effective >= 90.0,
-            "a high-resolution timer should wake near 100/s; measured {effective:.1} wake/s \
-             ({cycles} in {took:.2?} s)"
-        );
-    }
-
     /// Measures the real wake mechanism at the shortest supported interval,
     /// 2 ms (500 CPS), without sending any input — the top of the supported
-    /// range. Bounded like the 10 ms probe: a fixed one-second window and a
-    /// wait that always returns on its own deadline, a command signal, or the
-    /// safety bound.
+    /// range. Bounded and hang-proof: a fixed one-second window of monotonic
+    /// time and a wait that always returns on its own deadline, a command
+    /// signal, or the `MAX_WAIT_MICROS` safety bound.
     ///
     /// The assertion is a soft floor (90% of the requested 500/s): a
     /// high-resolution timer should wake near 500/s; a system whose timer

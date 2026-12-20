@@ -74,7 +74,7 @@ fn unsafe_is_confined_to_the_win32_modules() {
 
 /// Integration tests that may use raw Win32 `unsafe` (to observe what the app
 /// really stored). Anything else should go through the public `settings` API.
-const UNSAFE_TESTS: &[&str] = &["cps_persistence.rs"];
+const UNSAFE_TESTS: &[&str] = &["settings_persistence.rs"];
 
 #[test]
 fn integration_tests_stay_off_raw_win32() {
@@ -186,7 +186,10 @@ fn ui_follows_the_system_theme_with_no_continuous_animation() {
     // state-change `animate` transitions are allowed; continuous/looping
     // animations (`iteration-count`) and `Timer`s are forbidden.
     let ui = strip_comments(&read("ui/app.slint")).replace("==", "EQ");
-    assert!(ui.contains("Palette"), "colors come from Palette");
+    assert!(
+        ui.contains("Palette"),
+        "system theme and accent come from Palette"
+    );
     for needle in [
         "Timer",
         "iteration-count",

@@ -321,3 +321,37 @@ fn clear_hotkey(window: &MainWindow) {
     window.set_hotkey_keys(VecModel::from_slice(&[]));
     window.set_hotkey_display("None".into());
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_errors_combines_independent_sources_in_order() {
+        let mut errors = UiErrors::default();
+        assert_eq!(errors.combined(), "");
+
+        errors.hotkey = Some("Hotkey conflict".to_owned());
+        assert_eq!(errors.combined(), "Hotkey conflict");
+
+        errors.clicker = Some("Clicking stopped: denied".to_owned());
+        errors.cps_save = Some("The click rate could not be saved: err".to_owned());
+        assert_eq!(
+            errors.combined(),
+            "Clicking stopped: denied\nHotkey conflict\nThe click rate could not be saved: err"
+        );
+
+        // Clearing one source never hides unrelated active errors.
+        errors.clicker = None;
+        assert_eq!(
+            errors.combined(),
+            "Hotkey conflict\nThe click rate could not be saved: err"
+        );
+
+        errors.hotkey = None;
+        assert_eq!(errors.combined(), "The click rate could not be saved: err");
+
+        errors.cps_save = None;
+        assert_eq!(errors.combined(), "");
+    }
+}
