@@ -294,12 +294,11 @@ component RateCard inherits Rectangle {
     // Smoothly transition the running palette on start/stop while keeping
     // scrubbing and preset switching instantaneous (0ms latency).
     private property <brush> gauge-fill: root.running ? Fluent.success : Palette.accent-background;
-    private property <color> gauge-head: root.running ? Fluent.success : Fluent.text-primary;
     private property <color> preset-active-bg: root.running ? Fluent.success-bg : Fluent.elevated;
     private property <color> preset-active-border: root.running ? Fluent.success-border : Fluent.border-strong;
     private property <color> preset-active-fg: root.running ? Fluent.success : Fluent.text-primary;
 
-    animate gauge-fill, gauge-head, preset-active-bg, preset-active-border, preset-active-fg {
+    animate gauge-fill, preset-active-bg, preset-active-border, preset-active-fg {
         duration: 150ms;
         easing: ease-out;
     }
@@ -679,7 +678,7 @@ component RateCard inherits Rectangle {
                         private property <bool> head: i == root.active-seg;
                         private property <float> ramp: 0.55 + 0.45 * (i / max(1, root.seg-count - 1));
 
-                        background: !lit ? Fluent.gauge-inactive : (head ? root.gauge-head : root.gauge-fill.with-alpha(ramp));
+                        background: !lit ? Fluent.gauge-inactive : (head ? Fluent.text-primary : root.gauge-fill.with-alpha(ramp));
                     }
                 }
 
