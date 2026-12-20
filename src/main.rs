@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use slint::winit_030::winit::platform::windows::{CornerPreference, WindowAttributesExtWindows};
 use slint::{SharedString, VecModel};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT,
@@ -22,6 +23,14 @@ use sinclicker::win_hotkey::vk_from_key_text;
 slint::include_modules!();
 
 fn main() -> Result<(), slint::PlatformError> {
+    // Request native Windows 11 rounded corners for the custom-titlebar window
+    // before the winit window is created.
+    slint::BackendSelector::new()
+        .with_winit_window_attributes_hook(|attributes| {
+            attributes.with_corner_preference(CornerPreference::Round)
+        })
+        .select()?;
+
     // The persisted settings when present and valid, otherwise the defaults.
     // The same values initialize the UI, the worker and the hotkey thread, so
     // they cannot disagree at startup.
@@ -106,6 +115,24 @@ fn main() -> Result<(), slint::PlatformError> {
     // The callbacks below run on the UI thread, so they update the window
     // directly. They hold a weak reference to avoid a window -> callback ->
     // window reference cycle.
+    window.on_minimize_window({
+        let weak = weak.clone();
+        move || {
+            if let Some(window) = weak.upgrade() {
+                window.window().set_minimized(true);
+            }
+        }
+    });
+
+    window.on_close_window({
+        let weak = weak.clone();
+        move || {
+            if let Some(window) = weak.upgrade() {
+                let _ = window.hide();
+            }
+        }
+    });
+
     window.on_toggle_clicking({
         let weak = weak.clone();
         let worker = worker.handle().clone();

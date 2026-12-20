@@ -57,6 +57,127 @@ global Fluent {
     out property <length> pad-x: 12px;
 }
 
+// Compact Fluent 2 window caption button (Minimize or Close).
+component CaptionButton {
+    in property <bool> is-close: false;
+    in property <string> label;
+    callback clicked();
+
+    width: 28px;
+    height: 24px;
+    forward-focus: scope;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    Rectangle {
+        border-radius: Fluent.radius-control;
+        border-width: scope.has-focus ? 1.5px : 0px;
+        border-color: Palette.accent-background;
+        background: root.is-close ? (touch.pressed ? Fluent.stop-pressed : (touch.has-hover ? Fluent.stop-bg : transparent)) : (touch.pressed ? Fluent.elevated-pressed : (touch.has-hover ? Fluent.elevated : transparent));
+    }
+
+    scope := FocusScope {
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.clicked();
+            }
+        }
+
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    if !root.is-close: Rectangle {
+        width: 10px;
+        height: 1.25px;
+        border-radius: 0.6px;
+        background: touch.has-hover ? Fluent.text-primary : Fluent.text-secondary;
+    }
+
+    if root.is-close: Path {
+        width: 9px;
+        height: 9px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 9;
+        viewbox-height: 9;
+        stroke: touch.has-hover || touch.pressed ? Fluent.stop-fg : Fluent.text-secondary;
+        stroke-width: 1.3px;
+        commands: "M 1 1 L 8 8 M 8 1 L 1 8";
+    }
+}
+
+// Integrated custom title bar matching the Fluent 2 canvas, draggable across
+// the entire bar left of the Minimize/Close caption buttons.
+component TitleBar {
+    callback minimize();
+    callback close();
+
+    height: 36px;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 4px;
+
+        // Native OS drag region via Slint's built-in `WindowMoveArea`.
+        Rectangle {
+            horizontal-stretch: 1;
+
+            WindowMoveArea {
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    Image {
+                        source: @image-url("icon.png");
+                        width: 16px;
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
+                        image-fit: contain;
+                        accessible-role: none;
+                    }
+
+                    Text {
+                        text: "SinClicker";
+                        font-size: 12px;
+                        font-weight: FontWeight.semi-bold;
+                        vertical-alignment: center;
+                        color: Fluent.text-primary;
+                    }
+                }
+            }
+        }
+
+        CaptionButton {
+            y: (parent.height - self.height) / 2;
+            label: "Minimize";
+            clicked => {
+                root.minimize();
+            }
+        }
+
+        CaptionButton {
+            y: (parent.height - self.height) / 2;
+            is-close: true;
+            label: "Close";
+            clicked => {
+                root.close();
+            }
+        }
+    }
+}
+
 // High-contrast Start / calm Fluent Red Stop primary button.
 component CommandButton {
     in property <bool> running;
@@ -826,6 +947,7 @@ component HotkeyCard {
 export component MainWindow inherits Window {
     title: "SinClicker";
     icon: @image-url("icon.png");
+    no-frame: true;
     default-font-family: "Segoe UI Variable Text";
     preferred-width: 388px;
     min-width: 368px;
@@ -850,6 +972,8 @@ export component MainWindow inherits Window {
     // sync by Rust from the same validated CPS value the worker uses.
     in property <string> target-interval: "100 ms";
 
+    callback minimize-window();
+    callback close-window();
     callback toggle-clicking();
     callback cps-changed(value: int);
     callback cps-committed();
@@ -862,9 +986,24 @@ export component MainWindow inherits Window {
     }
 
     VerticalLayout {
-        padding: 12px;
-        spacing: 8px;
         alignment: start;
+
+        TitleBar {
+            minimize => {
+                root.minimize-window();
+            }
+            close => {
+                root.close-window();
+            }
+        }
+
+        VerticalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 2px;
+            padding-bottom: 12px;
+            spacing: 8px;
+            alignment: start;
 
         // 1. Compact single-row Command Bar: inline status pill + concise
         // context on the left, crisp Start/Stop action on the right.
@@ -1003,18 +1142,19 @@ export component MainWindow inherits Window {
             }
         }
 
-        // 3. Global toggle hotkey binding card.
-        HotkeyCard {
-            keys: root.hotkey-keys;
-            display: root.hotkey-display;
-            recording <=> root.hotkey-recording;
-            problem: root.hotkey-problem;
-            captured(text, ctrl, alt, shift, meta) => {
-                root.hotkey-captured(text, ctrl, alt, shift, meta);
-            }
-            recording-changed(value) => {
-                root.hotkey-problem = "";
-                root.hotkey-recording-changed(value);
+            // 3. Global toggle hotkey binding card.
+            HotkeyCard {
+                keys: root.hotkey-keys;
+                display: root.hotkey-display;
+                recording <=> root.hotkey-recording;
+                problem: root.hotkey-problem;
+                captured(text, ctrl, alt, shift, meta) => {
+                    root.hotkey-captured(text, ctrl, alt, shift, meta);
+                }
+                recording-changed(value) => {
+                    root.hotkey-problem = "";
+                    root.hotkey-recording-changed(value);
+                }
             }
         }
     }
