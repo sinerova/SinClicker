@@ -1056,9 +1056,10 @@ export component MainWindow inherits Window {
                 padding-right: Fluent.pad-x + 1px;
                 spacing: 10px;
 
-                // Compact inline status badge (Quarra / Tessel / Fluent pill).
+                // Compact inline status badge (fixed width matching CommandButton
+                // so toggling between Stopped and Clicking never shifts layout).
                 Rectangle {
-                    width: pill-row.preferred-width;
+                    width: 84px;
                     height: 24px;
                     y: (parent.height - self.height) / 2;
                     border-radius: 5px;
@@ -1066,14 +1067,14 @@ export component MainWindow inherits Window {
                     border-color: root.running ? Fluent.success-border : Fluent.border;
                     background: root.running ? Fluent.success-bg : Fluent.trough;
 
-                    animate background, border-color, width {
+                    animate background, border-color {
                         duration: 150ms;
                         easing: ease-out;
                     }
 
-                    pill-row := HorizontalLayout {
-                        padding-left: 9px;
-                        padding-right: 10px;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
                         spacing: 6px;
                         alignment: center;
 
