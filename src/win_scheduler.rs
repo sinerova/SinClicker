@@ -286,9 +286,9 @@ impl WakeSource {
         // fire an early click. `WAIT_FAILED` and any other status (e.g.
         // `WAIT_ABANDONED`, unreachable for kernel waitable objects but not
         // trusted) end the clicker with a reported error instead of spinning.
-        // The 0.62.2 `WAIT_EVENT` constants are not usable as patterns, so the
-        // Win32 values are named here (verified in the crate source:
-        // WAIT_OBJECT_0 = 0, WAIT_TIMEOUT = 258, WAIT_FAILED = u32::MAX).
+        // Match on the underlying `u32` wait codes (`WAIT_OBJECT_0 = 0`,
+        // `WAIT_TIMEOUT = 258`, `WAIT_FAILED = u32::MAX`) so the computed
+        // second-handle status (`STATUS_OBJECT_1`) fits cleanly in the match.
         const STATUS_OBJECT_0: u32 = WAIT_OBJECT_0.0;
         const STATUS_OBJECT_1: u32 = WAIT_OBJECT_0.0.wrapping_add(1);
         const STATUS_TIMEOUT: u32 = WAIT_TIMEOUT.0;

@@ -504,7 +504,9 @@ component RateCard inherits Rectangle {
                                 Text {
                                     text: "CPS";
                                     font-size: 12px;
-                                    y: 2px;
+                                    // Optical +2px baseline nudge inside the 32px well without overflowing it.
+                                    y: 4px;
+                                    height: parent.height - 4px;
                                     vertical-alignment: center;
                                     color: Fluent.text-tertiary;
                                 }
@@ -1141,7 +1143,6 @@ export component MainWindow inherits Window {
                 Rectangle {
                     width: 16px;
                     height: 16px;
-                    y: 1px;
                     border-radius: 8px;
                     background: Fluent.critical;
 

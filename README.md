@@ -9,7 +9,7 @@ Written in Rust with a native-feeling Slint window. It follows your system light
 [![Release](https://img.shields.io/github/v/release/sinerova/SinClicker?label=release)](https://github.com/sinerova/SinClicker/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/sinerova/SinClicker/total?label=downloads)](https://github.com/sinerova/SinClicker/releases)
 ![Platform: Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078D4?logo=windows11&logoColor=white)
-![Rust 1.92+](https://img.shields.io/badge/rust-1.92%2B-DEA584?logo=rust&logoColor=white)
+![Rust 1.96+](https://img.shields.io/badge/rust-1.96%2B-DEA584?logo=rust&logoColor=white)
 [![License: GPL v3+](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
 [Quick start](#quick-start) · [Usage](#usage) · [Features](#features) · [Limitations](#limitations) · [Build from source](#build-from-source) · [Contributing](#contributing) · [License](#license)
@@ -68,7 +68,7 @@ A registered hotkey is delivered to SinClicker, not to the focused window, so it
 
 ## Build from source
 
-You need Windows 11 (x64) and a stable Rust toolchain, 1.92 or newer, with the MSVC target.
+You need Windows 11 (x64) and a stable Rust toolchain, 1.96 or newer, with the MSVC target.
 
 ```sh
 git clone https://github.com/sinerova/SinClicker.git

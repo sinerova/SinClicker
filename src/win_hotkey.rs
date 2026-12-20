@@ -2,6 +2,7 @@
 //! helpers and failure messaging. Everything Windows-specific stays here.
 #![allow(unsafe_code)]
 
+use windows::Win32::Foundation::ERROR_HOTKEY_ALREADY_REGISTERED;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 use crate::settings::HotkeyChoice;
@@ -61,7 +62,7 @@ pub const HOTKEY_ID_MIN: i32 = 1;
 pub const HOTKEY_ID_MAX: i32 = 0xBFFF;
 
 /// `HRESULT` for a conflict: Win32 1409, `ERROR_HOTKEY_ALREADY_REGISTERED`.
-pub const HOTKEY_ALREADY_REGISTERED: i32 = windows::core::HRESULT::from_win32(1409).0;
+pub const HOTKEY_ALREADY_REGISTERED: i32 = ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult().0;
 
 /// The `fsModifiers` value for a binding: its modifiers plus `MOD_NOREPEAT`,
 /// so keyboard auto-repeat does not produce repeated toggles.
@@ -116,7 +117,7 @@ pub fn describe_registration_failure(display: &str, code: i32, previous_active: 
 mod tests {
     use super::*;
     use crate::settings::DEFAULT_HOTKEY;
-    use windows::core::HRESULT;
+    use windows::core::WIN32_ERROR;
 
     #[test]
     fn modifiers_for_the_default_binding() {
@@ -153,7 +154,8 @@ mod tests {
             "{conflict_bare}"
         );
 
-        let other = describe_registration_failure("Ctrl+Alt+F9", HRESULT::from_win32(5).0, false);
+        let other =
+            describe_registration_failure("Ctrl+Alt+F9", WIN32_ERROR(5).to_hresult().0, false);
         assert!(other.contains("80070005"), "{other}");
         assert!(other.contains("No global hotkey is active"), "{other}");
 
