@@ -1,11 +1,55 @@
 name: ci
-on: [push, pull_request]
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
 jobs:
-  validate:
+  check:
+    name: fmt & clippy
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Exclude Cargo and workspace from Windows Defender
+        shell: pwsh
+        run: try { Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo", "$env:GITHUB_WORKSPACE" -ErrorAction Stop } catch { Write-Host "Skipping Defender exclusion: $_" }
+      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+
+  test:
+    name: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exclude Cargo and workspace from Windows Defender
+        shell: pwsh
+        run: try { Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo", "$env:GITHUB_WORKSPACE" -ErrorAction Stop } catch { Write-Host "Skipping Defender exclusion: $_" }
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test
+
+  release:
+    name: release build
+    runs-on: windows-latest
+    env:
+      # Cargo.toml uses fat LTO + codegen-units = 1 for distributed release
+      # binaries; use thin LTO + parallel codegen in CI so main warms the cache
+      # for PRs while still verifying the release profile.
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exclude Cargo and workspace from Windows Defender
+        shell: pwsh
+        run: try { Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo", "$env:GITHUB_WORKSPACE" -ErrorAction Stop } catch { Write-Host "Skipping Defender exclusion: $_" }
+      - uses: Swatinem/rust-cache@v2
       - run: cargo build --release
