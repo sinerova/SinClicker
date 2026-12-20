@@ -2,6 +2,7 @@
 //! helpers and failure messaging. Everything Windows-specific stays here.
 #![allow(unsafe_code)]
 
+use windows::Win32::Foundation::ERROR_HOTKEY_ALREADY_REGISTERED;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 use crate::settings::HotkeyChoice;
@@ -61,7 +62,7 @@ pub const HOTKEY_ID_MIN: i32 = 1;
 pub const HOTKEY_ID_MAX: i32 = 0xBFFF;
 
 /// `HRESULT` for a conflict: Win32 1409, `ERROR_HOTKEY_ALREADY_REGISTERED`.
-pub const HOTKEY_ALREADY_REGISTERED: i32 = windows::core::WIN32_ERROR(1409).to_hresult().0;
+pub const HOTKEY_ALREADY_REGISTERED: i32 = ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult().0;
 
 /// The `fsModifiers` value for a binding: its modifiers plus `MOD_NOREPEAT`,
 /// so keyboard auto-repeat does not produce repeated toggles.
