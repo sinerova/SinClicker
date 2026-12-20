@@ -174,7 +174,7 @@ impl Hotkey {
 }
 
 /// The binding currently registered on the hotkey thread.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct CurrentBinding {
     choice: HotkeyChoice,
     id: i32,
@@ -281,50 +281,20 @@ fn hotkey_loop(
         while let Ok(command) = command_rx.try_recv() {
             match command {
                 HotkeyCommand::Register { choice, response } => {
-                    // The requested choice is already the registered binding:
-                    // a no-op. It must NOT be re-registered: the combination
-                    // is still held under the current id, and `RegisterHotKey`
-                    // rejects a held combination process-wide (Win32 1409),
-                    // which would surface as a false "already in use" error.
-                    if current.map(|current| current.choice) == Some(choice) {
-                        let _ = response.send(Ok(()));
-                    } else {
-                        let id = next_id();
-                        match register_hotkey(choice, id) {
-                            Ok(()) => {
-                                // The new binding is active now; retire the old
-                                // one (if any) on this, its registering, thread.
-                                if let Some(previous) =
-                                    current.replace(CurrentBinding { choice, id })
-                                {
-                                    let _ = unsafe {
-                                        // SAFETY: the previous binding's own id,
-                                        // on the same (registering) thread as its
-                                        // registration.
-                                        UnregisterHotKey(None, previous.id)
-                                    };
-                                }
-                                let _ = response.send(Ok(()));
-                            }
-                            Err(code) => {
-                                // Registration failed (e.g. the combination is
-                                // taken by another application): the previous
-                                // binding, if any, was NOT retired, so it is
-                                // still the active hotkey and the app keeps
-                                // working with the last good binding. Only the
-                                // new one is unavailable.
-                                let report = RegistrationReport {
-                                    message: describe_registration_failure(
-                                        &choice.display(),
-                                        code,
-                                        current.is_some(),
-                                    ),
-                                    active: current.map(|current| current.choice),
-                                };
-                                let _ = response.send(Err(report));
-                            }
-                        }
-                    }
+                    let outcome = apply_register(
+                        &mut current,
+                        choice,
+                        &mut next_id,
+                        register_hotkey,
+                        |old_id| {
+                            let _ = unsafe {
+                                // SAFETY: the previous binding's own id, on the
+                                // same (registering) thread as its registration.
+                                UnregisterHotKey(None, old_id)
+                            };
+                        },
+                    );
+                    let _ = response.send(outcome);
                 }
             }
         }
@@ -339,6 +309,38 @@ fn hotkey_loop(
     }
 }
 
+/// Applies a binding-change request against `current`:
+/// - Re-requesting the already-active binding is a no-op (`RegisterHotKey`
+///   would reject a held combination process-wide with Win32 1409).
+/// - Otherwise registers `choice` under a fresh id and retires any previous
+///   binding only after the new registration succeeds.
+/// - On failure, keeps the previous binding (if any) active and returns an
+///   authoritative [`RegistrationReport`].
+fn apply_register(
+    current: &mut Option<CurrentBinding>,
+    choice: HotkeyChoice,
+    next_id: &mut impl FnMut() -> i32,
+    register: impl FnOnce(HotkeyChoice, i32) -> Result<(), i32>,
+    unregister: impl FnOnce(i32),
+) -> Result<(), RegistrationReport> {
+    if current.map(|binding| binding.choice) == Some(choice) {
+        return Ok(());
+    }
+    let id = next_id();
+    match register(choice, id) {
+        Ok(()) => {
+            if let Some(previous) = current.replace(CurrentBinding { choice, id }) {
+                unregister(previous.id);
+            }
+            Ok(())
+        }
+        Err(code) => Err(RegistrationReport {
+            message: describe_registration_failure(&choice.display(), code, current.is_some()),
+            active: current.map(|binding| binding.choice),
+        }),
+    }
+}
+
 /// Returns `true` when the message is the hotkey pressed for the binding
 /// registered under `id`.
 fn is_toggle_hotkey(message: u32, wparam: usize, id: i32) -> bool {
@@ -348,11 +350,162 @@ fn is_toggle_hotkey(message: u32, wparam: usize, id: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::DEFAULT_HOTKEY;
+    use crate::win_hotkey::HOTKEY_ALREADY_REGISTERED;
+    use std::cell::RefCell;
 
     #[test]
     fn recognizes_only_the_matching_hotkey_message_and_id() {
         assert!(is_toggle_hotkey(WM_HOTKEY, 7usize, 7));
         assert!(!is_toggle_hotkey(WM_HOTKEY, 8usize, 7)); // stale id is ignored
         assert!(!is_toggle_hotkey(0, 7usize, 7));
+    }
+
+    #[test]
+    fn re_registering_same_binding_is_a_noop() {
+        let mut current = Some(CurrentBinding {
+            choice: DEFAULT_HOTKEY,
+            id: 1,
+        });
+        let mut next_id = || -> i32 { panic!("must not allocate an id for a no-op") };
+        let result = apply_register(
+            &mut current,
+            DEFAULT_HOTKEY,
+            &mut next_id,
+            |_, _| panic!("must not call RegisterHotKey for the active binding"),
+            |_| panic!("must not call UnregisterHotKey for a no-op"),
+        );
+        assert!(result.is_ok());
+        assert_eq!(
+            current,
+            Some(CurrentBinding {
+                choice: DEFAULT_HOTKEY,
+                id: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn re_registration_registers_new_before_retiring_old() {
+        let f8 = HotkeyChoice::parse("F8").unwrap();
+        let mut current = Some(CurrentBinding {
+            choice: DEFAULT_HOTKEY,
+            id: 1,
+        });
+        let mut ids = 2..;
+        let mut next_id = || ids.next().unwrap();
+        let log = RefCell::new(Vec::<String>::new());
+
+        let result = apply_register(
+            &mut current,
+            f8,
+            &mut next_id,
+            |choice, id| {
+                log.borrow_mut()
+                    .push(format!("reg:{}:{id}", choice.display()));
+                Ok(())
+            },
+            |old_id| log.borrow_mut().push(format!("unreg:{old_id}")),
+        );
+        assert!(result.is_ok());
+        assert_eq!(current, Some(CurrentBinding { choice: f8, id: 2 }));
+        assert_eq!(*log.borrow(), ["reg:F8:2", "unreg:1"]);
+        // Any WM_HOTKEY still queued for the superseded id is ignored.
+        assert!(!is_toggle_hotkey(WM_HOTKEY, 1, current.unwrap().id));
+        assert!(is_toggle_hotkey(WM_HOTKEY, 2, current.unwrap().id));
+    }
+
+    #[test]
+    fn registering_from_none_activates_without_unregistering() {
+        let f8 = HotkeyChoice::parse("F8").unwrap();
+        let mut current = None;
+        let mut next_id = || 5;
+
+        let result = apply_register(
+            &mut current,
+            f8,
+            &mut next_id,
+            |_, _| Ok(()),
+            |_| panic!("nothing to unregister when no previous binding existed"),
+        );
+        assert!(result.is_ok());
+        assert_eq!(current, Some(CurrentBinding { choice: f8, id: 5 }));
+    }
+
+    #[test]
+    fn failed_re_registration_keeps_previous_binding_active() {
+        let f8 = HotkeyChoice::parse("F8").unwrap();
+        let mut current = Some(CurrentBinding {
+            choice: DEFAULT_HOTKEY,
+            id: 3,
+        });
+        let mut next_id = || 4;
+
+        let report = apply_register(
+            &mut current,
+            f8,
+            &mut next_id,
+            |_, _| Err(HOTKEY_ALREADY_REGISTERED),
+            |_| panic!("previous binding must stay registered on failure"),
+        )
+        .unwrap_err();
+        assert_eq!(report.active, Some(DEFAULT_HOTKEY));
+        assert!(
+            report.message.contains("already in use"),
+            "{}",
+            report.message
+        );
+        assert!(
+            report.message.contains("previous binding stays active"),
+            "{}",
+            report.message
+        );
+        assert_eq!(
+            current,
+            Some(CurrentBinding {
+                choice: DEFAULT_HOTKEY,
+                id: 3,
+            })
+        );
+    }
+
+    #[test]
+    fn failed_registration_from_none_reports_no_active_hotkey() {
+        let f8 = HotkeyChoice::parse("F8").unwrap();
+        let mut current = None;
+        let mut next_id = || 1;
+
+        let report = apply_register(
+            &mut current,
+            f8,
+            &mut next_id,
+            |_, _| Err(HOTKEY_ALREADY_REGISTERED),
+            |_| panic!("nothing to unregister"),
+        )
+        .unwrap_err();
+        assert_eq!(report.active, None);
+        assert!(
+            report.message.contains("No global hotkey is active"),
+            "{}",
+            report.message
+        );
+        assert_eq!(current, None);
+    }
+
+    #[test]
+    fn set_binding_after_shutdown_returns_error_without_blocking() {
+        let (command_tx, command_rx) = channel();
+        drop(command_rx);
+        let handle = HotkeyHandle {
+            command_tx,
+            request_event: Arc::new(Event::new()),
+        };
+        let report = handle.set_binding(DEFAULT_HOTKEY).unwrap_err();
+        assert_eq!(report.active, None);
+        assert!(
+            report.message.contains("no longer running"),
+            "{}",
+            report.message
+        );
     }
 }

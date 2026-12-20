@@ -74,7 +74,7 @@ fn unsafe_is_confined_to_the_win32_modules() {
 
 /// Integration tests that may use raw Win32 `unsafe` (to observe what the app
 /// really stored). Anything else should go through the public `settings` API.
-const UNSAFE_TESTS: &[&str] = &["cps_persistence.rs"];
+const UNSAFE_TESTS: &[&str] = &["settings_persistence.rs"];
 
 #[test]
 fn integration_tests_stay_off_raw_win32() {
@@ -181,14 +181,24 @@ fn shutdown_stops_the_hotkey_before_the_worker() {
 }
 
 #[test]
-fn ui_follows_the_system_theme_with_no_animation() {
-    // Reading the scheme (`==`) is fine; assigning it is not.
+fn ui_follows_the_system_theme_with_no_continuous_animation() {
+    // Reading the scheme (`==`) is fine; assigning it is not. Finite one-shot
+    // state-change `animate` transitions are allowed; continuous/looping
+    // animations (`iteration-count`) and `Timer`s are forbidden.
     let ui = strip_comments(&read("ui/app.slint")).replace("==", "EQ");
-    assert!(ui.contains("Palette"), "colors come from Palette");
-    for needle in ["animate ", "Timer", "color-scheme:", "color-scheme ="] {
+    assert!(
+        ui.contains("Palette"),
+        "system theme and accent come from Palette"
+    );
+    for needle in [
+        "Timer",
+        "iteration-count",
+        "color-scheme:",
+        "color-scheme =",
+    ] {
         assert!(
             !ui.contains(needle),
-            "ui/app.slint contains `{needle}`: no animation/timers and no forced color scheme"
+            "ui/app.slint contains `{needle}`: no timers/continuous animations and no forced color scheme"
         );
     }
     assert!(
