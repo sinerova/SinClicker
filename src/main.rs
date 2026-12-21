@@ -7,8 +7,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use slint::platform::WindowEvent;
 use slint::winit_030::winit::platform::windows::{CornerPreference, WindowAttributesExtWindows};
-use slint::{SharedString, VecModel};
+use slint::{CloseRequestResponse, SharedString, VecModel};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT,
 };
@@ -18,7 +19,7 @@ use sinclicker::clicker::{
 };
 use sinclicker::hotkey::{Hotkey, HotkeyEvent};
 use sinclicker::settings::{self, HotkeyChoice};
-use sinclicker::win_hotkey::vk_from_key_text;
+use sinclicker::win_hotkey::vk_of_pressed_key;
 
 slint::include_modules!();
 
@@ -85,14 +86,14 @@ fn main() -> Result<(), slint::PlatformError> {
         // Runs on the hotkey thread. A press is routed through the worker so
         // the worker stays the single authority on the running state.
         move |event| match event {
-            HotkeyEvent::Activated
+            HotkeyEvent::Activated(_)
                 if recording
                     .compare_exchange(true, false, Ordering::AcqRel, Ordering::Acquire)
                     .is_ok() =>
             {
                 let _ = weak.upgrade_in_event_loop(|window| window.set_hotkey_recording(false));
             }
-            HotkeyEvent::Activated => worker.toggle(),
+            HotkeyEvent::Activated(hotkey) => worker.toggle(hotkey),
             HotkeyEvent::RegistrationFailed(message) => {
                 let log_message = message.clone();
                 let errors = Arc::clone(&errors);
@@ -124,11 +125,22 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    // Every way of closing the window ends the worker while the window is
+    // still there. Otherwise clicks would land on whatever is behind it, as
+    // the pointer is no longer over SinClicker once the window is gone.
+    window.window().on_close_requested({
+        let worker = worker.handle().clone();
+        move || {
+            worker.quit();
+            CloseRequestResponse::HideWindow
+        }
+    });
+
     window.on_close_window({
         let weak = weak.clone();
         move || {
             if let Some(window) = weak.upgrade() {
-                let _ = window.hide();
+                window.window().dispatch_event(WindowEvent::CloseRequested);
             }
         }
     });
@@ -140,10 +152,15 @@ fn main() -> Result<(), slint::PlatformError> {
         let saved_cps = Rc::clone(&saved_cps);
         let errors = Arc::clone(&errors);
         move || {
-            if let Some(window) = weak.upgrade() {
-                flush_cps(&window, &current_cps, &saved_cps, &errors);
+            let Some(window) = weak.upgrade() else { return };
+            // Ask for what the button says rather than for a toggle: if the
+            // worker has just stopped on an error, Stop must not start it.
+            if window.get_running() {
+                worker.stop();
+            } else {
+                worker.start();
             }
-            worker.toggle();
+            flush_cps(&window, &current_cps, &saved_cps, &errors);
         }
     });
 
@@ -192,7 +209,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 .into_iter()
                 .filter(|(held, _)| *held)
                 .fold(HOT_KEY_MODIFIERS(0), |all, (_, m)| all | m);
-            let choice = vk_from_key_text(&text)
+            let choice = vk_of_pressed_key(&text)
                 .ok_or_else(|| "That key can't be used for the hotkey.".to_owned())
                 .and_then(|vk| HotkeyChoice::new(modifiers, vk, meta));
             let choice = match choice {

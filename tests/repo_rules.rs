@@ -138,7 +138,6 @@ fn input_is_only_left_button_sendinput_without_elevation_or_injection() {
             "mouse_event",
             "keybd_event",
             "SetCursorPos",
-            "MOUSEEVENTF_RIGHT",
             "MOUSEEVENTF_MIDDLE",
             "MOUSEEVENTF_XDOWN",
             "WriteProcessMemory",
@@ -149,6 +148,15 @@ fn input_is_only_left_button_sendinput_without_elevation_or_injection() {
         ],
         "only SendInput left down/up, no drivers/injection/elevation",
     );
+    // With swapped mouse buttons, the physical right button is the left click.
+    for (name, text) in &files {
+        let code = strip_comments(text);
+        assert!(
+            !code.contains("MOUSEEVENTF_RIGHT")
+                || (name == "src/win_input.rs" && code.contains("SM_SWAPBUTTON")),
+            "{name}: the right button may only be sent to left-click when Windows has the buttons swapped"
+        );
+    }
 }
 
 #[test]

@@ -25,8 +25,8 @@ use crate::win_hotkey::{
 /// Events emitted toward the UI thread by the hotkey subsystem.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotkeyEvent {
-    /// The global hotkey was pressed; the caller should toggle clicking.
-    Activated,
+    /// This global hotkey was pressed; the caller should toggle clicking.
+    Activated(HotkeyChoice),
     /// The initial registration at startup failed, so no global hotkey is
     /// active. Clicking stays as it is and the message must be surfaced in the
     /// UI. (A failed *re*-registration is reported to the caller of
@@ -269,7 +269,7 @@ fn hotkey_loop(
             }
             if let Some(current) = current {
                 if is_toggle_hotkey(msg.message, msg.wParam.0, current.id) {
-                    on_event(HotkeyEvent::Activated);
+                    on_event(HotkeyEvent::Activated(current.choice));
                 }
             }
         }

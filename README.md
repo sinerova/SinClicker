@@ -29,15 +29,15 @@ Press a hotkey, and SinClicker left-clicks wherever your pointer is, up to 500 t
 - **Settings are remembered.** Your click rate and hotkey are restored on the next launch.
 - **Never clicks itself.** Clicks are skipped while the pointer is over SinClicker's own window, so it can't press its own buttons.
 - **Honest failure handling.** If the hotkey is taken by another app, SinClicker says so and leaves clicking as it was. It never silently switches to a different key.
-- **Light on resources.** The worker sleeps until the next click is due. There is no polling and no busy-waiting, and it doesn't change the system timer resolution. The UI uses the software renderer: about 22 MB working set, against about 74 MB with the GPU renderer.
+- **Light on resources.** The worker sleeps until the next click is due. It never busy-waits and doesn't change the system timer resolution. The only thing it polls for, every 5 ms, is the release of the hotkey that started clicking, because Windows doesn't report that. The UI uses the software renderer: about 22 MB working set, against about 74 MB with the GPU renderer.
 - **Follows your theme.** Light or dark, taken from Windows. No forced colors and no continuous animation.
-- **Plain user-mode input.** Only `SendInput` left-button down/up. No drivers, no injection, no elevation.
+- **Plain user-mode input.** Only `SendInput` left clicks, which stay left clicks if you've swapped the mouse buttons in Windows. No drivers, no injection, no elevation.
 
 ## Quick start
 
 1. Download `sinclicker.exe` from the [latest release](https://github.com/sinerova/SinClicker/releases/latest).
 2. Run it. There's no installer and no setup.
-3. Move the pointer over the thing you want clicked, then press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F6</kbd>.
+3. Move the pointer over the thing you want clicked, then press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F6</kbd>. Clicking begins when you let go of the keys, so the target doesn't see <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+click.
 
 You can also press **Start** in the window. Because clicks are skipped over SinClicker's own window, move the pointer to the target after pressing it.
 
@@ -52,7 +52,7 @@ Prefer to build it yourself? See [Build from source](#build-from-source).
 | Change the hotkey | Click the hotkey field, then press the new combination. <kbd>Esc</kbd> cancels |
 | Stop in an emergency | Press the hotkey, press **Stop**, or close the window |
 
-**Hotkey rules.** F1–F24 can be used on their own. Any other key needs <kbd>Ctrl</kbd> or <kbd>Alt</kbd>. A few combinations are refused with a short reason, including F12, anything with the Windows key, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd>, <kbd>Esc</kbd> and <kbd>Tab</kbd>.
+**Hotkey rules.** F1–F24 can be used on their own. Any other key needs <kbd>Ctrl</kbd> or <kbd>Alt</kbd>. Numpad keys are separate from the same keys on the main keyboard. A few combinations are refused with a short reason, including F12, anything with the Windows key, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd>, <kbd>Esc</kbd> and <kbd>Tab</kbd>.
 
 A registered hotkey is delivered to SinClicker, not to the focused window, so it works while another app has focus.
 
@@ -99,7 +99,7 @@ The tests cover the click-cadence math, hotkey parsing and persistence. None of 
 | `src/win_*.rs` | Thin Win32 wrappers, one per concern, each `unsafe` block with a `// SAFETY:` comment |
 | `ui/app.slint` | The whole UI, compiled by `build.rs` |
 
-On shutdown the hotkey thread stops first, so no more toggles arrive, then the worker. Both are joined.
+Closing the window ends the click worker before the window disappears, so nothing behind it gets clicked. Then the hotkey thread unregisters the hotkey, and both threads are joined.
 
 ## Contributing
 
