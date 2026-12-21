@@ -1,0 +1,60 @@
+name: release
+
+# Pushing a tag such as v1.2.2 builds sinclicker.exe on GitHub and attaches it
+# to a draft release. Don't upload a locally built exe instead: Rust embeds
+# build paths in the binary, so a local build contains the Windows user name.
+
+on:
+  push:
+    tags: ['v*']
+  # A pull request that changes this file only runs the build job.
+  pull_request:
+    paths: ['.github/workflows/release.yml']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    name: build exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # No cache: a published binary is always built from scratch.
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sinclicker
+          path: target/release/sinclicker.exe
+          if-no-files-found: error
+
+  # Separate from the build, so no build script ever runs with write access.
+  draft:
+    name: draft release
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: sinclicker
+      - name: Create the draft
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::error::A release for $TAG already exists. Delete it and re-run this job."
+            exit 1
+          fi
+          gh release create "$TAG" sinclicker.exe --draft --verify-tag \
+            --title "SinClicker ${TAG#v}" --generate-notes
