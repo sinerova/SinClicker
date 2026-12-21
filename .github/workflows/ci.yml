@@ -13,20 +13,18 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
 
+# The jobs run side by side, so the slowest one sets the waiting time.
 jobs:
   check:
     name: fmt & clippy
-    runs-on: windows-latest
+    # Linting doesn't link or run anything, so it can target Windows from the
+    # faster Linux runner. The Windows-only code is still checked.
+    runs-on: ubuntu-latest
+    env:
+      CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
     steps:
-      - uses: actions/checkout@v4
-      - name: Exclude Cargo and workspace from Windows Defender
-        shell: pwsh
-        run: |
-          try {
-            Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo", "$env:GITHUB_WORKSPACE" -ErrorAction Stop
-          } catch {
-            Write-Host "Skipping Defender exclusion: $_"
-          }
+      - uses: actions/checkout@v7
+      - run: rustup target add "$CARGO_BUILD_TARGET"
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
@@ -34,16 +32,13 @@ jobs:
   test:
     name: test
     runs-on: windows-latest
+    env:
+      # Unpacking the dependencies is three times faster on D: than on C:.
+      CARGO_HOME: D:\cargo
+      # Backtraces keep their line numbers; the cache is much smaller.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
-      - uses: actions/checkout@v4
-      - name: Exclude Cargo and workspace from Windows Defender
-        shell: pwsh
-        run: |
-          try {
-            Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo", "$env:GITHUB_WORKSPACE" -ErrorAction Stop
-          } catch {
-            Write-Host "Skipping Defender exclusion: $_"
-          }
+      - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
       - run: cargo test
 
@@ -51,20 +46,12 @@ jobs:
     name: release build
     runs-on: windows-latest
     env:
-      # Cargo.toml uses fat LTO + codegen-units = 1 for distributed release
-      # binaries; use thin LTO + parallel codegen in CI so main warms the cache
-      # for PRs while still verifying the release profile.
-      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_HOME: D:\cargo
+      # LTO takes about a minute even with a warm cache. release.yml builds
+      # with the real settings from Cargo.toml after every merge.
+      CARGO_PROFILE_RELEASE_LTO: 'off'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     steps:
-      - uses: actions/checkout@v4
-      - name: Exclude Cargo and workspace from Windows Defender
-        shell: pwsh
-        run: |
-          try {
-            Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo", "$env:GITHUB_WORKSPACE" -ErrorAction Stop
-          } catch {
-            Write-Host "Skipping Defender exclusion: $_"
-          }
+      - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release
