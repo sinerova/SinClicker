@@ -1,10 +1,6 @@
-//! The click scheduler: pure, testable click cadence (deadlines) plus the worker
-//! thread that actually sends clicks and services commands.
-//!
-//! The timing here is *pure* — no Windows, no I/O — so it can be unit-tested
-//! without ever sending input. The Windows wake mechanism (the thing that blocks
-//! until a deadline or a command) lives in [`crate::win_scheduler::WakeSource`]
-//! and is driven by the worker.
+//! The click scheduler: pure, testable click cadence (deadlines) plus the
+//! worker thread that sends clicks and services commands. The blocking itself
+//! lives in [`crate::win_scheduler::WakeSource`].
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -13,8 +9,8 @@ use std::thread::JoinHandle;
 use crate::settings::HotkeyChoice;
 use crate::win_event::Event;
 use crate::win_hotkey::hotkey_is_held;
-use crate::win_input::{left_mouse_down_up, pointer_is_over_own_window, WindowsError};
-use crate::win_scheduler::{Wake, WakeSource, IDLE_WAIT_MICROS};
+use crate::win_input::{left_mouse_down_up, pointer_is_over_own_window};
+use crate::win_scheduler::WakeSource;
 
 pub const MIN_CPS: i32 = 1;
 pub const MAX_CPS: i32 = 500;
@@ -24,29 +20,18 @@ pub const DEFAULT_CPS: i32 = 10;
 /// been released. Windows reports a hotkey press but not its release.
 const RELEASE_CHECK_MICROS: u64 = 5_000;
 
-/// Clamps an arbitrary CPS value into the supported 1..=500 range.
-///
-/// This enforces the spec range in Rust even though the UI SpinBox already
-/// restricts it.
+/// Clamps an arbitrary CPS value into the supported range.
 pub fn validate_cps(cps: i32) -> i32 {
-    // MIN_CPS (1) < MAX_CPS (500), so clamp cannot panic.
     cps.clamp(MIN_CPS, MAX_CPS)
 }
 
-/// Microsecond interval between clicks for a CPS value (clamped into range):
-/// 1 CPS waits 1 s, 500 CPS waits 2 ms. The deadline math works in whole
-/// microseconds, so `cps * interval` equals one second within integer
-/// rounding.
-pub fn click_interval_micros(cps: i32) -> u64 {
+/// Whole microseconds between clicks for a CPS value (clamped into range).
+fn click_interval_micros(cps: i32) -> u64 {
     1_000_000 / validate_cps(cps) as u64
 }
 
-/// The target interval per click for a CPS value, as a display string in
-/// milliseconds: `1000/CPS`, clamped into the supported range and rounded to
-/// one decimal place (`3 CPS` -> `333.3 ms`, `16 CPS` -> `62.5 ms`,
-/// `160 CPS` -> `6.3 ms`). Values that round to a whole number of
-/// milliseconds are shown without a decimal point (`500 CPS` -> `2 ms`,
-/// `167 CPS` -> `6 ms`).
+/// The target interval per click for a CPS value (clamped into range), in
+/// milliseconds rounded to at most one decimal: `333.3 ms`, `62.5 ms`, `2 ms`.
 pub fn target_interval_display(cps: i32) -> String {
     let cps = validate_cps(cps) as u64;
     // The interval in tenths of a millisecond, rounded half-up:
@@ -60,7 +45,7 @@ pub fn target_interval_display(cps: i32) -> String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Command {
+enum Command {
     Start,
     Stop,
     /// The global hotkey was pressed: stop when running, otherwise start once
@@ -75,15 +60,12 @@ pub enum Command {
 pub enum WorkerEvent {
     Started,
     Stopped,
+    /// Clicking stopped because a click could not be sent.
     Error(String),
 }
 
-/// A cheap, cloneable command sender for the click-scheduler worker.
-///
-/// Command sending is intentionally fire-and-forget: if the worker has already
-/// exited (the application is shutting down) the send fails silently. Each send
-/// also signals the worker's command event so the worker wakes promptly,
-/// even if it is blocked in a long wait.
+/// A cheap, cloneable command sender for the click-scheduler worker. Commands
+/// sent after the worker has quit are ignored.
 #[derive(Clone)]
 pub struct WorkerHandle {
     tx: Sender<Command>,
@@ -92,12 +74,9 @@ pub struct WorkerHandle {
 
 impl WorkerHandle {
     fn send(&self, command: Command) {
-        if self.tx.send(command).is_err() {
-            // The worker thread is gone (the application is shutting down).
-            return;
+        if self.tx.send(command).is_ok() {
+            self.command_event.signal();
         }
-        // Wake the worker promptly; the channel only carries the payload.
-        self.command_event.signal();
     }
 
     /// Starts clicking. Starting while already running is ignored.
@@ -121,10 +100,9 @@ impl WorkerHandle {
         self.send(Command::Toggle(hotkey));
     }
 
-    /// Updates the click rate. Takes effect on the next scheduled click when
-    /// the worker is running; otherwise it is stored for the next start.
+    /// Updates the click rate, now and for later starts.
     pub fn set_cps(&self, cps: i32) {
-        self.send(Command::SetCps(validate_cps(cps)));
+        self.send(Command::SetCps(cps));
     }
 
     /// Asks the worker to stop and terminate. Every later command is ignored.
@@ -134,27 +112,16 @@ impl WorkerHandle {
 }
 
 /// Owns the click-scheduler worker thread.
-///
-/// The worker runs on its own thread and sends left-click down/up pairs with
-/// `SendInput` at the current pointer position. It blocks (never busy-waits)
-/// on a waitable timer until the next click deadline, and a command event wakes
-/// it promptly for `Start`/`Stop`/`SetCps`/`Quit`. State changes are reported
-/// through the `report` closure given to [`Worker::spawn`].
 pub struct Worker {
     handle: WorkerHandle,
     thread: JoinHandle<()>,
 }
 
 impl Worker {
-    /// Spawns the worker with `default_cps` (clamped into range). The
-    /// `report` closure is invoked on the worker thread whenever a state
-    /// change occurs (`Started`, `Stopped`, or `Error`). It is `Send +
-    /// 'static` because it moves to the worker thread.
+    /// Spawns the worker with `default_cps` (clamped into range). `report` is
+    /// called on the worker thread whenever the running state changes.
     pub fn spawn(default_cps: i32, report: impl Fn(WorkerEvent) + Send + 'static) -> Worker {
         let (tx, rx) = channel();
-        // The wake backend is created here (kernel objects have no thread
-        // affinity) and moved into the worker thread, which owns it from then
-        // on. The handle shares its command event to wake the worker.
         let source = WakeSource::new();
         let handle = WorkerHandle {
             tx,
@@ -171,43 +138,31 @@ impl Worker {
         &self.handle
     }
 
-    /// Stops clicking, requests termination, and joins the worker thread.
-    /// Joining is the practical way to guarantee the worker fully stops before
-    /// the application exits. Consuming `self` is intentional: the worker is
-    /// never restarted.
+    /// Stops clicking and joins the worker thread.
     pub fn shutdown(self) {
         self.handle.quit();
-        if let Err(error) = self.thread.join() {
-            eprintln!("failed to join the click worker thread: {error:?}");
-        }
+        let _ = self.thread.join();
     }
 }
 
 /// The production click: one left click at the pointer, unless the pointer is
 /// over SinClicker's own window (see [`pointer_is_over_own_window`]), in which
 /// case the click is skipped and the schedule simply moves on.
-fn send_click() -> Result<(), WindowsError> {
+fn send_click() -> Result<(), String> {
     if pointer_is_over_own_window() {
         return Ok(());
     }
     left_mouse_down_up()
 }
 
-/// Runs on the worker thread: clicks at the current CPS when running and
-/// services `Start`/`Stop`/`Toggle`/`SetCps`/`Quit` commands.
-///
-/// Each cycle either fires a due click and then blocks, or blocks directly.
-/// Blocking uses the wake backend ([`WakeSource`]), which returns on the click
-/// deadline, on a command signal (Stop/Toggle/SetCps/Quit always arrive with a
-/// signal, so they wake promptly), or on a wait error. Commands are drained
-/// (non-blocking, fully) after every wake, so no command is ever lost even
-/// though the auto-reset event may coalesce signals.
+/// Runs on the worker thread: clicks at the current CPS while running and
+/// services commands until [`Command::Quit`].
 fn worker_loop(
-    mut wake: WakeSource,
+    wake: WakeSource,
     command_rx: Receiver<Command>,
     report: impl Fn(WorkerEvent),
     default_cps: i32,
-    mut send_click: impl FnMut() -> Result<(), WindowsError>,
+    mut send_click: impl FnMut() -> Result<(), String>,
     is_held: impl Fn(HotkeyChoice) -> bool,
 ) {
     let mut scheduler = ClickScheduler::new(default_cps);
@@ -215,61 +170,40 @@ fn worker_loop(
     let mut held_hotkey: Option<HotkeyChoice> = None;
 
     loop {
-        // Always drain pending commands before firing a due click or blocking,
-        // so Stop/Toggle/SetCps/Quit are never starved even if `send_click()`
-        // takes longer than the click interval.
+        // Always drain commands before a due click, so that they are never
+        // starved even if `send_click` takes longer than the click interval.
         let now = wake.now_micros();
         if drain_commands(&command_rx, &mut scheduler, &mut held_hotkey, now, &report) {
-            break;
-        }
-
-        if !scheduler.is_running() {
-            // Stopped: block on the command event alone so the worker does not
-            // wake periodically while idle.
-            if let Wake::Failed(error) = wake.wait_idle() {
-                report(WorkerEvent::Error(error));
-                break;
-            }
-            continue;
+            return;
         }
 
         // The first click stays due while the hotkey is held, so it fires as
         // soon as the hotkey is released.
         held_hotkey = held_hotkey.filter(|hotkey| is_held(*hotkey));
         let wait = match held_hotkey {
-            Some(_) => RELEASE_CHECK_MICROS,
+            Some(_) => Some(RELEASE_CHECK_MICROS),
             None => scheduler.wait_us(now),
         };
-        if wait == 0 {
-            // A click is due now.
-            if let Err(error) = send_click() {
-                // Never report a failed click: stop clicking and surface the
-                // failure. The worker stays alive so a later Start works once
-                // input is accepted again, instead of being silently ignored.
-                scheduler.stop();
-                report(WorkerEvent::Error(error.message));
-                continue;
-            }
-            // Advance against the post-click clock: when `send_click()` stays
-            // within the interval, the deadline remains anchored to the
-            // schedule (drift-free); if it overran the interval, the next
-            // deadline rolls forward one interval instead of bursting.
-            scheduler.advance(wake.now_micros());
+        if wait != Some(0) {
+            wake.wait(wait);
             continue;
         }
 
-        // Not due yet: block until the next deadline or a command.
-        if let Wake::Failed(error) = wake.wait_for(wait) {
-            // A wait failure ends the worker with a report; it must not spin
-            // trying to recover.
-            report(WorkerEvent::Error(error));
-            break;
+        match send_click() {
+            // Advance against the post-click clock, so that a click slower than
+            // the interval delays the next one instead of causing a burst.
+            Ok(()) => scheduler.advance(wake.now_micros()),
+            // Stop, but stay alive so that a later start works once Windows
+            // accepts input again.
+            Err(message) => {
+                scheduler.stop();
+                report(WorkerEvent::Error(message));
+            }
         }
     }
 }
 
-/// Drains the command channel, applying each command. Returns `true` when a
-/// `Quit` was among them (the worker should exit), `false` otherwise.
+/// Applies all pending commands. Returns `true` on [`Command::Quit`].
 fn drain_commands(
     command_rx: &Receiver<Command>,
     scheduler: &mut ClickScheduler,
@@ -286,10 +220,7 @@ fn drain_commands(
                 scheduler.set_cps(value, now);
                 continue;
             }
-            Command::Quit => {
-                scheduler.stop();
-                return true;
-            }
+            Command::Quit => return true,
         };
         // Starting while running (or stopping while stopped) is ignored.
         if run != scheduler.is_running() {
@@ -299,6 +230,7 @@ fn drain_commands(
                 report(WorkerEvent::Started);
             } else {
                 scheduler.stop();
+                *held_hotkey = None;
                 report(WorkerEvent::Stopped);
             }
         }
@@ -308,100 +240,64 @@ fn drain_commands(
 
 /// The pure, testable cadence core.
 ///
-/// It keeps an absolute rolling deadline (in monotonic microseconds) so that:
-/// - the click rate does not drift from re-anchoring on jittery "now" values,
-/// - a missed deadline (e.g. the machine was suspended) is not replayed as a
-///   burst of catch-up clicks,
-/// - a CPS change applies from the next click without a restart, moving a
-///   pending deadline earlier when the new interval is shorter.
-///
-/// It is running exactly when a deadline is armed.
+/// It keeps an absolute deadline in monotonic microseconds, so per-click jitter
+/// does not add up to drift, and a missed deadline (for example after the
+/// machine was suspended) is not made up for with a burst of clicks. It is
+/// running exactly when a deadline is armed.
 #[derive(Debug, Clone)]
-pub struct ClickScheduler {
+struct ClickScheduler {
     interval_us: u64,
     next_deadline_us: Option<u64>,
 }
 
 impl ClickScheduler {
-    /// Builds a scheduler for `cps` (clamped into range). Nothing is running
-    /// until [`start`](Self::start) arms the first deadline.
-    pub fn new(cps: i32) -> Self {
+    /// Builds a stopped scheduler for `cps` (clamped into range).
+    fn new(cps: i32) -> Self {
         ClickScheduler {
             interval_us: click_interval_micros(cps),
             next_deadline_us: None,
         }
     }
 
-    /// Whether clicking is on.
-    pub fn is_running(&self) -> bool {
+    fn is_running(&self) -> bool {
         self.next_deadline_us.is_some()
     }
 
-    /// The armed next-click deadline, in monotonic microseconds (`None` when
-    /// not running).
-    pub fn next_deadline_us(&self) -> Option<u64> {
-        self.next_deadline_us
-    }
-
-    /// Arms the first deadline for a start/transition to running. The deadline
-    /// is exactly `now`, so the next [`wait_us`](Self::wait_us) is `0`: the
-    /// first click fires immediately on start.
-    pub fn start(&mut self, now: u64) {
+    /// Starts with a first click that is due immediately.
+    fn start(&mut self, now: u64) {
         self.next_deadline_us = Some(now);
     }
 
-    /// Clears the deadline on a transition to stopped.
-    pub fn stop(&mut self) {
+    fn stop(&mut self) {
         self.next_deadline_us = None;
     }
 
-    /// Updates the interval for `cps` (clamped). When running, the pending
-    /// deadline is pulled forward to `now + new interval` only when that is
-    /// earlier than the deadline already armed, so a rate increase applies
-    /// within one new interval; a rate decrease (or a change that would
-    /// *delay* the next click) keeps the pending deadline and the new interval
-    /// then applies from [`advance`](Self::advance) onward. A click that is
-    /// already due stays due.
-    pub fn set_cps(&mut self, cps: i32, now: u64) {
-        let interval = click_interval_micros(cps);
-        self.interval_us = interval;
+    /// Updates the interval for `cps` (clamped). A faster rate also pulls the
+    /// pending click forward to one new interval from now; it is never
+    /// postponed, so a slower rate applies after it.
+    fn set_cps(&mut self, cps: i32, now: u64) {
+        self.interval_us = click_interval_micros(cps);
         if let Some(pending) = self.next_deadline_us.as_mut() {
-            *pending = (*pending).min(now.saturating_add(interval));
+            *pending = (*pending).min(now.saturating_add(self.interval_us));
         }
     }
 
-    /// True when running and a click deadline has already arrived.
-    pub fn is_due(&self, now: u64) -> bool {
-        matches!(self.next_deadline_us, Some(d) if now >= d)
+    /// Microseconds until the next click, `0` when it is due, or `None` when
+    /// not running.
+    fn wait_us(&self, now: u64) -> Option<u64> {
+        self.next_deadline_us
+            .map(|deadline| deadline.saturating_sub(now))
     }
 
-    /// How long, in microseconds, to wait before the next click: `0` when a
-    /// click is due immediately, the remaining time to the deadline otherwise,
-    /// and the idle wait when not running.
-    pub fn wait_us(&self, now: u64) -> u64 {
-        match self.next_deadline_us {
-            None => IDLE_WAIT_MICROS,
-            Some(d) if now >= d => 0,
-            Some(d) => d.saturating_sub(now),
-        }
-    }
-
-    /// Advances the deadline after a click fired at `now`. When the schedule is
-    /// kept (this machine was not suspended), the next deadline is exactly one
-    /// interval after the *scheduled* deadline — the schedule is not reset to
-    /// `now`, so per-click jitter does not accumulate into drift. When the
-    /// scheduled next deadline already lies in the past (a missed window), it
-    /// is set one interval after `now`: one catch-up click at most, never a
-    /// burst.
-    pub fn advance(&mut self, now: u64) {
-        let d = self.next_deadline_us.take().unwrap_or(now);
-        let scheduled = d.saturating_add(self.interval_us);
-        let next = if scheduled > now {
+    /// Schedules the click after one that fired at `now`: one interval after
+    /// the *scheduled* deadline, or after `now` when that has already passed.
+    fn advance(&mut self, now: u64) {
+        let scheduled = self.next_deadline_us.unwrap_or(now) + self.interval_us;
+        self.next_deadline_us = Some(if scheduled > now {
             scheduled
         } else {
-            now.saturating_add(self.interval_us)
-        };
-        self.next_deadline_us = Some(next);
+            now + self.interval_us
+        });
     }
 }
 
@@ -506,7 +402,7 @@ mod tests {
         let mut t = 0;
         let mut clicks = 0usize;
         loop {
-            let wait = sched.wait_us(t);
+            let wait = sched.wait_us(t).expect("running");
             if wait == 0 {
                 clicks += 1;
                 sched.advance(t);
@@ -534,18 +430,18 @@ mod tests {
     fn missed_deadlines_do_not_burst() {
         let mut sched = ClickScheduler::new(100);
         sched.start(0);
-        assert_eq!(sched.wait_us(0), 0);
+        assert_eq!(sched.wait_us(0), Some(0));
         sched.advance(0);
         // The machine goes away for 200 ms: the 10 ms deadline is long past.
         // Exactly one click fires at the return, and no catch-up burst.
-        assert_eq!(sched.wait_us(200_000), 0, "the overdue click is due");
+        assert_eq!(sched.wait_us(200_000), Some(0), "the overdue click is due");
         sched.advance(200_000);
         assert_eq!(
-            sched.next_deadline_us(),
+            sched.next_deadline_us,
             Some(200_000 + 10_000),
             "the deadline rolls to now+interval, not the old schedule"
         );
-        assert_ne!(sched.wait_us(200_000 + 5_000), 0);
+        assert_ne!(sched.wait_us(200_000 + 5_000), Some(0));
     }
 
     #[test]
@@ -553,16 +449,16 @@ mod tests {
         let mut sched = ClickScheduler::new(10); // 100 ms interval
         sched.start(0);
         sched.advance(0); // click at 0, next deadline 100_000
-        assert_eq!(sched.next_deadline_us(), Some(100_000));
+        assert_eq!(sched.next_deadline_us, Some(100_000));
         // The user bumps to 100 CPS at t = 20 ms (mid-old-interval). The next
         // wait must be the new 10 ms, not the stale ~80 ms.
         sched.set_cps(100, 20_000);
-        assert_eq!(sched.next_deadline_us(), Some(30_000));
-        assert_eq!(sched.wait_us(20_000), 10_000);
+        assert_eq!(sched.next_deadline_us, Some(30_000));
+        assert_eq!(sched.wait_us(20_000), Some(10_000));
         // Clicking resumes at 100 CPS from there: the next click at 30 ms is
         // within one new (10 ms) interval of the change at 20 ms.
         sched.advance(30_000);
-        assert_eq!(sched.next_deadline_us(), Some(40_000));
+        assert_eq!(sched.next_deadline_us, Some(40_000));
     }
 
     #[test]
@@ -573,11 +469,11 @@ mod tests {
                           // Slow down to 1 CPS at t = 2 ms: the pending 8 ms click is kept (a
                           // slower rate must not be delayed further), then 1 s applies.
         sched.set_cps(1, 2_000);
-        assert_eq!(sched.next_deadline_us(), Some(10_000));
-        assert_eq!(sched.wait_us(2_000), 8_000);
+        assert_eq!(sched.next_deadline_us, Some(10_000));
+        assert_eq!(sched.wait_us(2_000), Some(8_000));
         // After that click at t = 10_000, the interval is one second.
         sched.advance(10_000);
-        assert_eq!(sched.next_deadline_us(), Some(10_000 + 1_000_000));
+        assert_eq!(sched.next_deadline_us, Some(10_000 + 1_000_000));
     }
 
     #[test]
@@ -586,10 +482,10 @@ mod tests {
         sched.start(0);
         sched.advance(0); // next deadline 1_000_000
         sched.set_cps(2, 1_000_000);
-        assert_eq!(sched.wait_us(1_000_000), 0);
+        assert_eq!(sched.wait_us(1_000_000), Some(0));
         // Still a single click, then the new interval: no burst.
         sched.advance(1_000_000);
-        assert_eq!(sched.next_deadline_us(), Some(1_500_000));
+        assert_eq!(sched.next_deadline_us, Some(1_500_000));
     }
 
     #[test]
@@ -597,19 +493,19 @@ mod tests {
         let mut sched = ClickScheduler::new(100);
         sched.start(0);
         sched.advance(0);
-        assert_ne!(sched.next_deadline_us(), None);
+        assert_ne!(sched.next_deadline_us, None);
         sched.stop();
-        assert_eq!(sched.next_deadline_us(), None);
-        assert_eq!(sched.wait_us(5_000), IDLE_WAIT_MICROS);
+        assert_eq!(sched.next_deadline_us, None);
+        assert_eq!(sched.wait_us(5_000), None);
         // A CPS change while stopped must not arm a deadline.
         sched.set_cps(50, 5_000);
-        assert_eq!(sched.next_deadline_us(), None);
+        assert_eq!(sched.next_deadline_us, None);
         // Restart: click immediately, then the (1 s / 50 = 20 ms) interval.
         sched.start(5_000);
-        assert!(sched.is_due(5_000));
-        assert_eq!(sched.wait_us(5_000), 0);
+        assert_eq!(sched.wait_us(5_000), Some(0));
+        assert_eq!(sched.wait_us(5_000), Some(0));
         sched.advance(5_000);
-        assert_eq!(sched.next_deadline_us(), Some(5_000 + 20_000));
+        assert_eq!(sched.next_deadline_us, Some(5_000 + 20_000));
     }
 
     #[test]
@@ -619,14 +515,14 @@ mod tests {
         sched.start(0);
         let mut t = 0u64;
         for k in 1..=1000 {
-            assert_eq!(sched.wait_us(t), 0, "click {k} due at t={t}");
+            assert_eq!(sched.wait_us(t), Some(0), "click {k} due at t={t}");
             sched.advance(t);
             let expected = (k as u64) * 10_000;
             assert_eq!(
-                sched.next_deadline_us(),
+                sched.next_deadline_us,
                 Some(expected),
                 "click {k}: schedule drifted (deadline {:?}, expected {expected})",
-                sched.next_deadline_us()
+                sched.next_deadline_us
             );
             t = expected;
         }
@@ -644,14 +540,14 @@ mod tests {
         for k in 1..=500 {
             // Woke 300 µs after the scheduled deadline.
             let t = (k as u64 - 1) * 10_000 + jitter;
-            assert!(sched.is_due(t));
+            assert_eq!(sched.wait_us(t), Some(0));
             sched.advance(t);
             last_click_t = t;
         }
         // The final deadline must be within one interval of the ideal
         // position, not off by 499*jitter.
         let ideal = 500 * 10_000;
-        let deadline = sched.next_deadline_us().expect("armed deadline");
+        let deadline = sched.next_deadline_us.expect("armed deadline");
         assert!(
             deadline.abs_diff(ideal) <= 10_000,
             "deadline {deadline} drifted from ideal {ideal}"
@@ -685,10 +581,7 @@ mod tests {
                     // No real input is ever sent.
                     move || {
                         if calls.fetch_add(1, Ordering::SeqCst) == 0 {
-                            Err(WindowsError {
-                                code: 5,
-                                message: "mock failure".to_owned(),
-                            })
+                            Err("mock failure".to_owned())
                         } else {
                             Ok(())
                         }
@@ -792,14 +685,14 @@ mod tests {
         tx.send(Command::Start).unwrap();
         assert!(!drain_commands(&rx, &mut sched, &mut held, 1_000, &report));
         assert!(sched.is_running());
-        assert_eq!(sched.next_deadline_us(), Some(1_000));
+        assert_eq!(sched.next_deadline_us, Some(1_000));
         assert_eq!(*events.borrow(), [WorkerEvent::Started]);
 
         // SetCps while running pulls a long pending deadline earlier.
         sched.advance(1_000); // next deadline 101_000
         tx.send(Command::SetCps(100)).unwrap(); // 10 ms interval
         assert!(!drain_commands(&rx, &mut sched, &mut held, 11_000, &report));
-        assert_eq!(sched.next_deadline_us(), Some(21_000));
+        assert_eq!(sched.next_deadline_us, Some(21_000));
 
         // Toggle flips running -> stopped (duplicate Stop ignored) -> started.
         tx.send(Command::Toggle(DEFAULT_HOTKEY)).unwrap();
@@ -818,11 +711,10 @@ mod tests {
             ]
         );
 
-        // Quit stops clicking, signals exit, and skips any trailing commands.
+        // Quit signals exit and skips any trailing commands.
         tx.send(Command::Quit).unwrap();
         tx.send(Command::Start).unwrap();
         assert!(drain_commands(&rx, &mut sched, &mut held, 30_000, &report));
-        assert!(!sched.is_running());
         assert_eq!(events.borrow().len(), 3);
     }
 

@@ -1,5 +1,5 @@
-//! Thin Windows API surface for the global hotkey: registration, unregistration
-//! helpers and failure messaging. Everything Windows-specific stays here.
+//! Thin Windows API surface for the global hotkey: key identification and
+//! state, registration and failure messaging.
 #![allow(unsafe_code)]
 
 use windows::Win32::Foundation::ERROR_HOTKEY_ALREADY_REGISTERED;
@@ -143,6 +143,14 @@ pub fn register_hotkey(choice: HotkeyChoice, id: i32) -> Result<(), i32> {
             Err(error) => Err(error.code().0),
         }
     }
+}
+
+/// Unregisters the hotkey `id`. Call it on the thread that registered it.
+pub fn unregister_hotkey(id: i32) {
+    let _ = unsafe {
+        // SAFETY: plain call; an unknown id is only reported as an error.
+        UnregisterHotKey(None, id)
+    };
 }
 
 /// Maps a registration failure to a short, actionable message for the UI.

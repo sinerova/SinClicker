@@ -193,11 +193,6 @@ const SETTINGS_SUBKEY: PCWSTR = w!("Software\\SinClicker");
 const HOTKEY_VALUE: PCWSTR = w!("Hotkey");
 const CPS_VALUE: PCWSTR = w!("Cps");
 
-/// Longest display string accepted from the registry, in UTF-16 units
-/// (including the terminator). Every valid binding is far shorter; anything
-/// longer is not a supported binding, so it is treated as unreadable.
-const MAX_STORED_DISPLAY_UNITS: usize = 64;
-
 /// Reads a value of the type `flags` allows into `buf`, returning the number
 /// of bytes written, or `None` when the key or value is missing, has another
 /// type, does not fit, or cannot be read.
@@ -243,55 +238,25 @@ fn write_value(name: PCWSTR, kind: REG_VALUE_TYPE, data: &[u8]) -> Result<(), St
 }
 
 /// Reads the persisted binding display string, or `None` when nothing usable
-/// is stored (first launch, missing value, wrong type, or a registry error).
+/// is stored (first launch, wrong type, too long, or a registry error).
 pub fn load_hotkey_display() -> Option<String> {
-    let mut units = [0u16; MAX_STORED_DISPLAY_UNITS];
-    let mut size = u32::try_from(core::mem::size_of_val(&units)).ok()?;
-    let status = unsafe {
-        // SAFETY: both names are static NUL-terminated strings; `units` is
-        // writable for `size` bytes and properly aligned for UTF-16;
-        // `RRF_RT_REG_SZ` makes Windows reject any other value type and
-        // guarantees NUL termination.
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            SETTINGS_SUBKEY,
-            HOTKEY_VALUE,
-            RRF_RT_REG_SZ,
-            None,
-            Some(units.as_mut_ptr().cast()),
-            Some(&mut size),
-        )
-    };
-    if status != ERROR_SUCCESS {
-        return None;
-    }
-    let count = (size as usize / 2).min(units.len());
-    let slice = &units[..count];
-    let end = slice.iter().position(|&u| u == 0).unwrap_or(slice.len());
-    String::from_utf16(&slice[..end])
-        .ok()
-        .filter(|s| !s.is_empty())
+    let mut buf = [0u8; 128]; // every valid binding is far shorter
+    let len = read_value(HOTKEY_VALUE, RRF_RT_REG_SZ, &mut buf)?;
+    let units: Vec<u16> = buf[..len]
+        .as_chunks()
+        .0
+        .iter()
+        .map(|unit| u16::from_le_bytes(*unit))
+        .take_while(|unit| *unit != 0)
+        .collect();
+    String::from_utf16(&units).ok().filter(|s| !s.is_empty())
 }
 
 /// Persists the chosen binding display string.
 pub fn save_hotkey_display(value: &str) -> Result<(), String> {
-    let mut stack = [0u8; MAX_STORED_DISPLAY_UNITS * 2];
-    let mut len = 0usize;
-    let mut overflow = false;
-    for unit in value.encode_utf16().chain(std::iter::once(0)) {
-        if len + 2 > stack.len() {
-            overflow = true;
-            break;
-        }
-        stack[len..len + 2].copy_from_slice(&unit.to_le_bytes());
-        len += 2;
-    }
-    if !overflow {
-        return write_value(HOTKEY_VALUE, REG_SZ, &stack[..len]);
-    }
     let data: Vec<u8> = value
         .encode_utf16()
-        .chain(std::iter::once(0))
+        .chain([0])
         .flat_map(u16::to_le_bytes)
         .collect();
     write_value(HOTKEY_VALUE, REG_SZ, &data)

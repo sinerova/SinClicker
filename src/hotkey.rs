@@ -6,20 +6,18 @@
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Duration;
 
-use windows::Win32::Foundation::{WAIT_FAILED, WAIT_OBJECT_0};
+use windows::Win32::Foundation::WAIT_FAILED;
 use windows::Win32::System::Threading::INFINITE;
-use windows::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
 use windows::Win32::UI::WindowsAndMessaging::{
     MsgWaitForMultipleObjectsEx, PeekMessageW, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT,
-    QS_HOTKEY, WM_HOTKEY,
+    WM_HOTKEY,
 };
 
 use crate::settings::HotkeyChoice;
 use crate::win_event::Event;
 use crate::win_hotkey::{
-    describe_registration_failure, register_hotkey, HOTKEY_ID_MAX, HOTKEY_ID_MIN,
+    describe_registration_failure, register_hotkey, unregister_hotkey, HOTKEY_ID_MAX, HOTKEY_ID_MIN,
 };
 
 /// Events emitted toward the UI thread by the hotkey subsystem.
@@ -28,148 +26,102 @@ pub enum HotkeyEvent {
     /// This global hotkey was pressed; the caller should toggle clicking.
     Activated(HotkeyChoice),
     /// The initial registration at startup failed, so no global hotkey is
-    /// active. Clicking stays as it is and the message must be surfaced in the
-    /// UI. (A failed *re*-registration is reported to the caller of
+    /// active. (A failed *re*-registration is reported to the caller of
     /// [`HotkeyHandle::set_binding`] instead.)
     RegistrationFailed(String),
 }
 
-/// A failed (re-)registration report: the user-facing message plus the
-/// binding that is still active on the hotkey thread (`None` when nothing is
-/// registered).
+/// A failed (re-)registration: the user-facing message plus the binding that
+/// is still active (`None` when nothing is registered).
 #[derive(Debug, Clone)]
 pub struct RegistrationReport {
     pub message: String,
     pub active: Option<HotkeyChoice>,
 }
 
-/// Commands delivered to the hotkey thread (FIFO, in arrival order).
 enum HotkeyCommand {
-    /// Re-register the hotkey with `choice` on the hotkey thread: register
-    /// `choice` (under a fresh id), and only after that succeeds, retire the
-    /// binding that was active before (if any). If the registration fails,
-    /// the previous binding, if any, stays active. If `choice` is already the
-    /// registered binding, nothing is re-registered (the combination is still
-    /// held, and `RegisterHotKey` would reject it as 1409). Either way the
-    /// outcome is reported through `response` — `Ok` when `choice` is the
-    /// active binding after the command runs.
+    /// Make `choice` the active binding and report the outcome.
     Register {
         choice: HotkeyChoice,
         response: Sender<Result<(), RegistrationReport>>,
     },
+    /// Unregister the active binding and end the thread.
+    Shutdown,
 }
 
 /// A cheap, cloneable handle for changing the active hotkey binding.
-///
-/// `set_binding` sends a re-registration command to the hotkey thread and
-/// blocks (bounded) until the thread reports the outcome, so the caller
-/// always knows whether the new binding is active. After
-/// [`Hotkey::shutdown`] it returns an error instead of blocking.
 #[derive(Clone)]
 pub struct HotkeyHandle {
     command_tx: Sender<HotkeyCommand>,
-    request_event: Arc<Event>,
+    wake_event: Arc<Event>,
 }
 
 impl HotkeyHandle {
-    /// Re-registers the global hotkey with `choice`.
+    fn send(&self, command: HotkeyCommand) {
+        // Sending fails only when the hotkey thread has already ended.
+        if self.command_tx.send(command).is_ok() {
+            self.wake_event.signal();
+        }
+    }
+
+    /// Replaces the global hotkey with `choice`, blocking for the moment the
+    /// hotkey thread needs to register it.
     ///
-    /// On `Ok`, `choice` is the active global hotkey (a different previous
-    /// binding, if any, was retired on the hotkey thread). On `Err`, the
-    /// report is authoritative: its message is safe to show in the UI and its
-    /// `active` field is the binding still registered on the hotkey thread —
-    /// the previous one (if any), which a failed re-registration does not
-    /// retire.
+    /// On `Err` the previous binding (if any) is still registered; the report
+    /// names it.
     pub fn set_binding(&self, choice: HotkeyChoice) -> Result<(), RegistrationReport> {
-        let (response_tx, response_rx) = channel::<Result<(), RegistrationReport>>();
-        if self
-            .command_tx
-            .send(HotkeyCommand::Register {
-                choice,
-                response: response_tx,
+        let (response, outcome) = channel();
+        self.send(HotkeyCommand::Register { choice, response });
+        // If the hotkey thread is gone, `response` was dropped with the
+        // command, so this fails at once instead of blocking.
+        outcome.recv().unwrap_or_else(|_| {
+            Err(RegistrationReport {
+                message: "The hotkey service is no longer running.".to_owned(),
+                active: None,
             })
-            .is_err()
-        {
-            // The hotkey thread is gone (the app is shutting down); nothing
-            // is registered.
-            return Err(RegistrationReport {
-                message: "the hotkey service is no longer running".to_owned(),
-                active: None,
-            });
-        }
-        self.request_event.signal();
-        // Bounded wait: re-registration never blocks longer than the two
-        // `RegisterHotKey`/`UnregisterHotKey` calls on the hotkey thread.
-        match response_rx.recv_timeout(Duration::from_secs(2)) {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(report)) => Err(report),
-            Err(_) => Err(RegistrationReport {
-                message: "the hotkey service did not respond; the hotkey is unavailable".to_owned(),
-                active: None,
-            }),
-        }
+        })
     }
 }
 
-/// Owns the dedicated background thread that registers and services the
-/// global hotkey.
+/// Owns the background thread that registers and services the global hotkey.
 ///
-/// Registration and unregistration both happen **on the hotkey thread**, as
-/// Windows requires (a hotkey is unregistered by the thread that registered
-/// it). The thread blocks in `MsgWaitForMultipleObjectsEx` woken by queued
-/// input, the request event, or the shutdown event; it never polls or spins.
-/// It holds no reference to the clicker worker: `Activated` is reported to
-/// the caller, which routes it through the worker so the worker stays
-/// authoritative for the running state.
+/// Windows delivers a hotkey to the thread that registered it, and only that
+/// thread can unregister it, so both happen there.
 pub struct Hotkey {
     thread: JoinHandle<()>,
-    shutdown_event: Arc<Event>,
-    request_event: Arc<Event>,
-    command_tx: Sender<HotkeyCommand>,
+    handle: HotkeyHandle,
 }
 
 impl Hotkey {
-    /// Spawns the hotkey thread, which registers `initial` on itself.
-    ///
-    /// If the initial registration fails, `on_event` is called with
-    /// [`HotkeyEvent::RegistrationFailed`] from the hotkey thread.
+    /// Spawns the hotkey thread, which registers `initial` on itself and calls
+    /// `on_event` from there.
     pub fn spawn(initial: HotkeyChoice, on_event: impl Fn(HotkeyEvent) + Send + 'static) -> Hotkey {
-        let shutdown_event = Arc::new(Event::new());
-        let request_event = Arc::new(Event::new());
+        let wake_event = Arc::new(Event::new());
         let (command_tx, command_rx) = channel();
-
         let thread = std::thread::Builder::new()
             .name("sinclicker-hotkey".to_owned())
             .spawn({
-                let shutdown = Arc::clone(&shutdown_event);
-                let request = Arc::clone(&request_event);
-                move || hotkey_loop(initial, &shutdown, &request, command_rx, on_event)
+                let wake_event = Arc::clone(&wake_event);
+                move || hotkey_loop(initial, &wake_event, command_rx, on_event)
             })
             .expect("failed to spawn the hotkey thread");
-
         Hotkey {
             thread,
-            shutdown_event,
-            request_event,
-            command_tx,
+            handle: HotkeyHandle {
+                command_tx,
+                wake_event,
+            },
         }
     }
 
-    pub fn handle(&self) -> HotkeyHandle {
-        HotkeyHandle {
-            command_tx: self.command_tx.clone(),
-            request_event: Arc::clone(&self.request_event),
-        }
+    pub fn handle(&self) -> &HotkeyHandle {
+        &self.handle
     }
 
-    /// Shuts the hotkey down: wakes the thread (which unregisters the active
-    /// hotkey on itself before exiting) and joins it. After this returns no
-    /// global hotkey is registered and no hotkey thread remains.
+    /// Unregisters the active hotkey and joins the thread.
     pub fn shutdown(self) {
-        self.shutdown_event.signal();
-        if let Err(error) = self.thread.join() {
-            eprintln!("failed to join the hotkey thread: {error:?}");
-        }
+        self.handle.send(HotkeyCommand::Shutdown);
+        let _ = self.thread.join();
     }
 }
 
@@ -180,93 +132,50 @@ struct CurrentBinding {
     id: i32,
 }
 
-/// Runs on the hotkey thread: registers `initial`, then pumps the message
-/// queue servicing hotkey presses and binding-change commands until woken by
-/// the shutdown event, and unregisters the active hotkey on the way out.
+/// Runs on the hotkey thread: registers `initial`, then services hotkey presses
+/// and commands until [`HotkeyCommand::Shutdown`].
 fn hotkey_loop(
     initial: HotkeyChoice,
-    shutdown: &Event,
-    request: &Event,
+    wake_event: &Event,
     command_rx: Receiver<HotkeyCommand>,
     on_event: impl Fn(HotkeyEvent),
 ) {
-    // The binding currently registered (if any). Every (re-)registration
-    // gets the next id in the valid range (wrapping), so `is_toggle_hotkey`
-    // accepts only the `WM_HOTKEY` message of the *current* binding: a
-    // message queued by a superseded binding (pressed just before a
-    // re-register) still carries the old id and is ignored instead of acting
-    // as a stray toggle. Re-registration is register-new-then-retire-old, so
-    // a failed re-registration leaves the previous binding active.
+    // Every registration gets a fresh id, so a press still queued for a
+    // superseded binding is recognized by its old id and ignored.
     let mut ids = (HOTKEY_ID_MIN..=HOTKEY_ID_MAX).cycle();
     let mut next_id = move || ids.next().expect("a cycled non-empty range never ends");
-    let id = next_id();
-    let mut current: Option<CurrentBinding> = match register_hotkey(initial, id) {
-        Ok(()) => Some(CurrentBinding {
-            choice: initial,
-            id,
-        }),
-        Err(code) => {
-            let message = describe_registration_failure(
-                &initial.display(),
-                code,
-                false, // nothing was registered before the initial attempt
-            );
-            on_event(HotkeyEvent::RegistrationFailed(message));
-            None
-        }
-    };
+    let mut current = None;
+    if let Err(report) = apply_register(
+        &mut current,
+        initial,
+        &mut next_id,
+        register_hotkey,
+        unregister_hotkey,
+    ) {
+        on_event(HotkeyEvent::RegistrationFailed(report.message));
+    }
 
-    let mut msg = MSG::default();
-    // `QS_HOTKEY | QS_ALLINPUT`: wake on any queued input event; `QS_HOTKEY`
-    // documents the hotkey intent explicitly.
-    let wake_mask = QS_HOTKEY | QS_ALLINPUT;
     loop {
-        // Block until queued input, a binding-change request, or shutdown.
-        // `MWMO_INPUTAVAILABLE` ensures any unread message already in the queue
-        // (for example, arriving during registration or command handling) wakes
-        // the wait immediately instead of waiting for another message.
-        let wait = unsafe {
-            // SAFETY: both events are live for the whole loop (borrowed from
-            // `Arc`s that the spawning closure owns).
+        // `MWMO_INPUTAVAILABLE` also wakes for messages that were already
+        // queued before the wait.
+        let status = unsafe {
+            // SAFETY: the event outlives the loop.
             MsgWaitForMultipleObjectsEx(
-                Some(&[shutdown.raw(), request.raw()]),
+                Some(&[wake_event.raw()]),
                 INFINITE,
-                wake_mask,
+                QS_ALLINPUT,
                 MWMO_INPUTAVAILABLE,
             )
         };
+        assert!(status != WAIT_FAILED, "the hotkey wait failed");
 
-        const STATUS_SHUTDOWN: u32 = WAIT_OBJECT_0.0;
-        const STATUS_REQUEST: u32 = WAIT_OBJECT_0.0.wrapping_add(1);
-        const STATUS_INPUT: u32 = WAIT_OBJECT_0.0.wrapping_add(2);
-        const STATUS_FAILED: u32 = WAIT_FAILED.0;
-        match wait.0 {
-            STATUS_SHUTDOWN => break,
-            STATUS_REQUEST | STATUS_INPUT => {}
-            STATUS_FAILED => {
-                eprintln!("hotkey message wait failed; stopping the hotkey thread");
-                break;
-            }
-            other => {
-                eprintln!(
-                    "hotkey message wait returned unexpected status {other}; stopping the hotkey thread"
-                );
-                break;
-            }
+        let mut msg = MSG::default();
+        while unsafe {
+            // SAFETY: `PeekMessageW` fills the caller-allocated `MSG`.
+            PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE)
         }
-
-        // Drain the queue (non-blocking) so no hotkey press is dropped and no
-        // spin occurs. The queue is only non-empty after a wake, so this is
-        // bounded work.
-        loop {
-            let has_message = unsafe {
-                // SAFETY: `PeekMessageW` fills the caller-allocated `MSG`.
-                PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE)
-            }
-            .as_bool();
-            if !has_message {
-                break;
-            }
+        .as_bool()
+        {
             if let Some(current) = current {
                 if is_toggle_hotkey(msg.message, msg.wParam.0, current.id) {
                     on_event(HotkeyEvent::Activated(current.choice));
@@ -274,48 +183,33 @@ fn hotkey_loop(
             }
         }
 
-        // Service any pending binding-change commands (FIFO, in arrival
-        // order). `try_recv` is non-blocking; the request event guarantees a
-        // wake for at least one item, and anything else that arrived in the
-        // meantime is handled here in the same pass.
         while let Ok(command) = command_rx.try_recv() {
             match command {
                 HotkeyCommand::Register { choice, response } => {
-                    let outcome = apply_register(
+                    let _ = response.send(apply_register(
                         &mut current,
                         choice,
                         &mut next_id,
                         register_hotkey,
-                        |old_id| {
-                            let _ = unsafe {
-                                // SAFETY: the previous binding's own id, on the
-                                // same (registering) thread as its registration.
-                                UnregisterHotKey(None, old_id)
-                            };
-                        },
-                    );
-                    let _ = response.send(outcome);
+                        unregister_hotkey,
+                    ));
+                }
+                HotkeyCommand::Shutdown => {
+                    if let Some(current) = current {
+                        unregister_hotkey(current.id);
+                    }
+                    return;
                 }
             }
         }
     }
-
-    if let Some(current) = current {
-        let _ = unsafe {
-            // SAFETY: the active binding's own id, on the same (registering)
-            // thread as its registration.
-            UnregisterHotKey(None, current.id)
-        };
-    }
 }
 
-/// Applies a binding-change request against `current`:
-/// - Re-requesting the already-active binding is a no-op (`RegisterHotKey`
-///   would reject a held combination process-wide with Win32 1409).
-/// - Otherwise registers `choice` under a fresh id and retires any previous
-///   binding only after the new registration succeeds.
-/// - On failure, keeps the previous binding (if any) active and returns an
-///   authoritative [`RegistrationReport`].
+/// Makes `choice` the current binding:
+/// - Requesting the active binding again is a no-op (`RegisterHotKey` would
+///   reject it as already taken).
+/// - The previous binding is retired only after the new one is registered, so
+///   a failure leaves it active.
 fn apply_register(
     current: &mut Option<CurrentBinding>,
     choice: HotkeyChoice,
@@ -498,7 +392,7 @@ mod tests {
         drop(command_rx);
         let handle = HotkeyHandle {
             command_tx,
-            request_event: Arc::new(Event::new()),
+            wake_event: Arc::new(Event::new()),
         };
         let report = handle.set_binding(DEFAULT_HOTKEY).unwrap_err();
         assert_eq!(report.active, None);

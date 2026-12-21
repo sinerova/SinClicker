@@ -19,11 +19,13 @@ slint-build = "1.19.1"
 [profile.release]
 strip = true
 # Size-favoring: the click path is dominated by kernel waits and SendInput, so
-# optimizing for size costs nothing measurable there. panic stays "unwind" so a
-# panicked worker/hotkey thread is still logged on join instead of aborting.
+# optimizing for size costs nothing measurable there.
 lto = "fat"
 codegen-units = 1
 opt-level = "s"
+# Smaller, and a panicked worker or hotkey thread ends the application instead
+# of leaving a window behind that no longer clicks.
+panic = "abort"
 
 [lints.rust]
 # `unsafe` is denied crate-wide; only the modules listed in

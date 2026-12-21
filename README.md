@@ -24,7 +24,7 @@ Press a hotkey, and SinClicker left-clicks wherever your pointer is, up to 500 t
 
 ## Features
 
-- **1–500 clicks per second**, set from a spin box. The target interval (`1000 / CPS` ms) is shown next to it. It's the nominal target, not a measurement.
+- **1–500 clicks per second**, typed in, stepped, dragged on the gauge or picked from the presets. The target interval (`1000 / CPS` ms) is shown next to it. It's the nominal target, not a measurement.
 - **Global hotkey**, default <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F6</kbd>, that works from any app. Record your own by clicking the hotkey field and pressing a combination.
 - **Settings are remembered.** Your click rate and hotkey are restored on the next launch.
 - **Never clicks itself.** Clicks are skipped while the pointer is over SinClicker's own window, so it can't press its own buttons.
@@ -48,7 +48,7 @@ Prefer to build it yourself? See [Build from source](#build-from-source).
 | Action | How |
 | --- | --- |
 | Start or stop clicking | The **Start/Stop** button, or the global hotkey |
-| Change the click rate | The **Clicks per second** field, 1–500 (type, or use the arrows) |
+| Change the click rate | The **Clicks per second** field, 1–500 (type, or use the arrow keys), the −/+ buttons, the gauge or a preset |
 | Change the hotkey | Click the hotkey field, then press the new combination. <kbd>Esc</kbd> cancels |
 | Stop in an emergency | Press the hotkey, press **Stop**, or close the window |
 
