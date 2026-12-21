@@ -11,9 +11,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetSystemMetrics, GetWindowThreadProcessId, WindowFromPoint, SM_SWAPBUTTON,
 };
 
-/// Number of input events one left-click down/up pair sends.
-const CLICK_EVENT_COUNT: u32 = 2;
-
 /// Returns `true` when the mouse pointer is over a window that belongs to this
 /// process.
 ///
@@ -64,88 +61,54 @@ fn left_click_flags(buttons_swapped: bool) -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FL
 
 /// Sends one left click (down + up) at the current pointer position.
 ///
-/// Both events are sent in a single `SendInput` call so they reach the input
-/// queue together, reducing the chance of a stuck button or interleaving.
-///
-/// If the call does not report success for *both* events, the button may have
-/// been left pressed, so a best-effort left-button **release** is sent before
-/// returning `Err(WindowsError)`. Callers must not report a successful click
-/// when this returns an error.
-pub fn left_mouse_down_up() -> Result<(), WindowsError> {
+/// Both events go into a single `SendInput` call so that no other input can
+/// come between them. On failure a message for the UI is returned.
+pub fn left_mouse_down_up() -> Result<(), String> {
     let buttons_swapped = unsafe {
         // SAFETY: a plain query of a system setting.
         GetSystemMetrics(SM_SWAPBUTTON)
     } != 0;
     let (down, up) = left_click_flags(buttons_swapped);
-    let events = [mouse_input(down), mouse_input(up)];
 
-    // Clear any stale thread error from earlier Win32 calls (such as pointer
-    // hit-testing) so `GetLastError` below only reports an error set by
-    // `SendInput` itself.
     unsafe {
-        // SAFETY: `SetLastError` only writes this thread's last-error slot.
+        // SAFETY: only writes this thread's last-error slot, so that a stale
+        // error from an earlier call is not reported below.
         SetLastError(NO_ERROR);
     }
+    let sent = send_input(&[mouse_input(down), mouse_input(up)]);
+    if sent == 2 {
+        return Ok(());
+    }
+    let code = unsafe {
+        // SAFETY: only reads this thread's last-error slot.
+        GetLastError()
+    }
+    .0;
+    if sent == 1 {
+        // The press went through without its release: do not leave the button
+        // stuck. With nothing sent, a release could end the user's own drag.
+        send_input(&[mouse_input(up)]);
+    }
+    Err(failure_message(sent, code))
+}
 
-    // SAFETY: `SendInput` expects a pointer to `cbsize` many `INPUT` structs;
-    // we pass the whole slice, whose size equals `size_of::<INPUT>()`.
-    let sent = unsafe { SendInput(&events, core::mem::size_of::<INPUT>() as i32) };
-
-    if sent == CLICK_EVENT_COUNT {
-        Ok(())
-    } else {
-        // Read the error *before* any best-effort release below, so the code
-        // belongs to the failed click call, not to the release attempt.
-        let code = unsafe {
-            // SAFETY: `GetLastError` only reads the calling thread's error code.
-            GetLastError()
-        }
-        .0;
-        // `SendInput` (per the Windows docs) returns only the number of events
-        // it accepted, not *which* events. When `sent == 0`, nothing reached
-        // the input stream (so sending an extra `LEFTUP` would be spurious and
-        // could release a physically held button). When `sent > 0` (partial),
-        // the down event may have been accepted without its matching up, so
-        // send a best-effort release to avoid a stuck button.
-        let released = (sent > 0).then(|| release_button(up));
-        Err(WindowsError {
-            code,
-            message: format_failure(sent, released, code),
-        })
+/// Sends `events` and returns how many Windows accepted.
+fn send_input(events: &[INPUT]) -> u32 {
+    unsafe {
+        // SAFETY: `events` are initialized `INPUT` structs of the given size.
+        SendInput(events, core::mem::size_of::<INPUT>() as i32)
     }
 }
 
-/// Best-effort: sends the button **up** event `up` so a down that was already
-/// delivered (while its matching up was not) does not leave the button
-/// pressed. The result is reported best-effort; it is *not* a signal that a
-/// full click succeeded.
-fn release_button(up: MOUSE_EVENT_FLAGS) -> bool {
-    // SAFETY: same as `left_mouse_down_up`, a single-element `INPUT` slice.
-    let sent = unsafe { SendInput(&[mouse_input(up)], core::mem::size_of::<INPUT>() as i32) };
-    sent == 1
-}
-
-/// Formats the user-facing error string from the accepted-event count, the
-/// best-effort release outcome, and the `GetLastError` code recorded after the
-/// call (0 when none). Only facts the API established are reported: the
-/// number of events accepted and (if any) the last error code. `SendInput`
-/// does not say *why* input was refused, so no cause (UIPI or otherwise) is
-/// asserted.
-fn format_failure(sent: u32, released: Option<bool>, code: u32) -> String {
-    let error = if code != 0 {
-        format!("last Windows error code {code}")
-    } else {
-        String::from("no Windows error code recorded")
-    };
-    let release = match released {
-        Some(true) => "a best-effort left-button release was accepted",
-        Some(false) => "the best-effort left-button release was not accepted",
-        None => "no left-button release was needed",
+/// `SendInput` does not say why it refused input, so no cause is asserted.
+fn failure_message(sent: u32, code: u32) -> String {
+    let error = match code {
+        0 => "no error code".to_owned(),
+        code => format!("error code {code}"),
     };
     format!(
-        "SendInput accepted {sent} of {CLICK_EVENT_COUNT} click events ({error}); {release}. \
-         The specific cause is not reported by SendInput; Windows may refuse simulated \
-         input (for example into a higher-integrity window)."
+        "Windows accepted {sent} of 2 click events ({error}). It can refuse simulated input, \
+         for example into an app running as administrator."
     )
 }
 
@@ -165,13 +128,6 @@ fn mouse_input(flags: MOUSE_EVENT_FLAGS) -> INPUT {
     }
 }
 
-/// A failed `SendInput` result.
-#[derive(Debug)]
-pub struct WindowsError {
-    pub code: u32,
-    pub message: String,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,45 +145,12 @@ mod tests {
     }
 
     #[test]
-    fn failure_message_reports_sent_count_and_release_when_no_error_recorded() {
-        let message = format_failure(1, Some(true), 0);
-        assert!(message.contains("1 of 2"), "{message}");
-        assert!(
-            message.contains("no Windows error code recorded"),
-            "{message}"
-        );
-        assert!(
-            message.contains("best-effort left-button release was accepted"),
-            "{message}"
-        );
-        // Must not assert a specific cause (e.g. UIPI) as the failure reason.
-        assert!(!message.contains("UIPI"), "{message}");
-    }
-
-    #[test]
-    fn failure_message_reports_when_release_not_accepted() {
-        let message = format_failure(1, Some(false), 0);
-        assert!(message.contains("1 of 2"), "{message}");
-        assert!(message.contains("was not accepted"), "{message}");
-    }
-
-    #[test]
-    fn failure_message_reports_when_zero_events_accepted() {
-        let message = format_failure(0, None, 0);
-        assert!(message.contains("0 of 2"), "{message}");
-        assert!(
-            message.contains("no left-button release was needed"),
-            "{message}"
-        );
-    }
-
-    #[test]
-    fn failure_message_includes_error_code_when_recorded() {
-        let message = format_failure(1, Some(true), 5);
-        assert!(message.contains("last Windows error code 5"), "{message}");
-        assert!(
-            !message.contains("no Windows error code recorded"),
-            "{message}"
-        );
+    fn the_failure_message_states_only_what_windows_reported() {
+        let denied = failure_message(0, 5);
+        assert!(denied.contains("0 of 2"), "{denied}");
+        assert!(denied.contains("(error code 5)"), "{denied}");
+        let unexplained = failure_message(1, 0);
+        assert!(unexplained.contains("1 of 2"), "{unexplained}");
+        assert!(unexplained.contains("(no error code)"), "{unexplained}");
     }
 }

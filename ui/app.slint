@@ -57,6 +57,14 @@ global Fluent {
     out property <length> pad-x: 12px;
 }
 
+global Keys {
+    // A fresh press of plain Space or Enter, which activates a focused button.
+    // Key repeat is left out: holding the key must not activate it again.
+    public pure function activates(event: KeyEvent) -> bool {
+        return (event.text == Key.Space || event.text == Key.Return) && !event.repeat && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta;
+    }
+}
+
 // Compact Fluent 2 window caption button (Minimize or Close).
 component CaptionButton {
     in property <bool> is-close: false;
@@ -89,7 +97,7 @@ component CaptionButton {
         }
 
         key-pressed(event) => {
-            if (event.text == Key.Space || event.text == Key.Return) && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta {
+            if Keys.activates(event) {
                 root.clicked();
                 return accept;
             }
@@ -216,11 +224,7 @@ component CommandButton {
         }
 
         key-pressed(event) => {
-            // Holding the key down must not switch clicking on and off.
-            if event.repeat {
-                return accept;
-            }
-            if (event.text == Key.Space || event.text == Key.Return) && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta {
+            if Keys.activates(event) {
                 root.clicked();
                 return accept;
             }
@@ -331,6 +335,14 @@ component RateCard inherits Rectangle {
         root.apply-value(root.value + delta, should-commit);
     }
 
+    function scroll(delta-y: length) -> EventResult {
+        if delta-y == 0px {
+            return reject;
+        }
+        root.step(delta-y > 0px ? 1 : -1, false);
+        return accept;
+    }
+
     function scrub-to(mouse-x: length, track-width: length) {
         if track-width <= 0px {
             return;
@@ -371,15 +383,7 @@ component RateCard inherits Rectangle {
 
                 TouchArea {
                     scroll-event(event) => {
-                        if event.delta-y > 0 {
-                            root.step(1, false);
-                            return accept;
-                        }
-                        if event.delta-y < 0 {
-                            root.step(-1, false);
-                            return accept;
-                        }
-                        reject
+                        root.scroll(event.delta-y)
                     }
                 }
 
@@ -706,15 +710,7 @@ component RateCard inherits Rectangle {
                     }
 
                     scroll-event(event) => {
-                        if event.delta-y > 0 {
-                            root.step(1, false);
-                            return accept;
-                        }
-                        if event.delta-y < 0 {
-                            root.step(-1, false);
-                            return accept;
-                        }
-                        reject
+                        root.scroll(event.delta-y)
                     }
                 }
             }
@@ -816,7 +812,7 @@ component HotkeyCard {
 
                     key-pressed(event) => {
                         if !root.recording {
-                            if (event.text == Key.Space || event.text == Key.Return) && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta {
+                            if Keys.activates(event) {
                                 root.set-recording(true);
                                 return accept;
                             }
@@ -972,6 +968,13 @@ component HotkeyCard {
     }
 }
 
+component ErrorText inherits Text {
+    horizontal-stretch: 1;
+    wrap: word-wrap;
+    font-size: 12px;
+    color: Fluent.text-primary;
+}
+
 export component MainWindow inherits Window {
     title: "SinClicker";
     icon: @image-url("icon.png");
@@ -985,7 +988,10 @@ export component MainWindow inherits Window {
     background: Fluent.canvas;
 
     in property <bool> running: false;
-    in property <string> input-error: "";
+    // Independent errors, so that clearing one never hides another.
+    in property <string> clicker-error;
+    in property <string> hotkey-error;
+    in property <string> cps-error;
     // The active binding, set by Rust from the registered `HotkeyChoice`:
     // its parts (shown as keycaps) and its full display string.
     in property <[string]> hotkey-keys: ["Ctrl", "Alt", "F6"];
@@ -1010,11 +1016,6 @@ export component MainWindow inherits Window {
     callback cps-committed();
     callback hotkey-captured(text: string, ctrl: bool, alt: bool, shift: bool, meta: bool);
     callback hotkey-recording-changed(recording: bool);
-
-    changed hotkey-recording => {
-        hotkey-problem = "";
-        hotkey-recording-changed(hotkey-recording);
-    }
 
     content := VerticalLayout {
         alignment: start;
@@ -1134,7 +1135,7 @@ export component MainWindow inherits Window {
         }
 
         // WinUI 3 Critical InfoBar (only when an error is active).
-        if root.input-error != "": Rectangle {
+        if root.clicker-error != "" || root.hotkey-error != "" || root.cps-error != "": Rectangle {
             border-radius: Fluent.radius-card;
             border-width: 1px;
             border-color: Fluent.critical-border;
@@ -1168,12 +1169,16 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                Text {
-                    horizontal-stretch: 1;
-                    text: root.input-error;
-                    wrap: word-wrap;
-                    font-size: 12px;
-                    color: Fluent.text-primary;
+                VerticalLayout {
+                    if root.clicker-error != "": ErrorText {
+                        text: root.clicker-error;
+                    }
+                    if root.hotkey-error != "": ErrorText {
+                        text: root.hotkey-error;
+                    }
+                    if root.cps-error != "": ErrorText {
+                        text: root.cps-error;
+                    }
                 }
             }
         }
