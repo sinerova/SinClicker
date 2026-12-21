@@ -10,13 +10,19 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+use crate::settings::HotkeyChoice;
 use crate::win_event::Event;
+use crate::win_hotkey::hotkey_is_held;
 use crate::win_input::{left_mouse_down_up, pointer_is_over_own_window, WindowsError};
 use crate::win_scheduler::{Wake, WakeSource, IDLE_WAIT_MICROS};
 
 pub const MIN_CPS: i32 = 1;
 pub const MAX_CPS: i32 = 500;
 pub const DEFAULT_CPS: i32 = 10;
+
+/// How often the worker checks whether the hotkey that started clicking has
+/// been released. Windows reports a hotkey press but not its release.
+const RELEASE_CHECK_MICROS: u64 = 5_000;
 
 /// Clamps an arbitrary CPS value into the supported 1..=500 range.
 ///
@@ -57,7 +63,9 @@ pub fn target_interval_display(cps: i32) -> String {
 pub enum Command {
     Start,
     Stop,
-    Toggle,
+    /// The global hotkey was pressed: stop when running, otherwise start once
+    /// the hotkey is released.
+    Toggle(HotkeyChoice),
     SetCps(i32),
     Quit,
 }
@@ -102,11 +110,15 @@ impl WorkerHandle {
         self.send(Command::Stop);
     }
 
-    /// Toggles clicking on/off. The running state lives on the worker thread,
-    /// so the toggle is authoritative there; the UI is synced from the
-    /// `Started`/`Stopped` reports the worker emits as a result.
-    pub fn toggle(&self) {
-        self.send(Command::Toggle);
+    /// Toggles clicking on/off for a press of the global `hotkey`. The running
+    /// state lives on the worker thread, so the toggle is authoritative there;
+    /// the UI is synced from the `Started`/`Stopped` reports the worker emits
+    /// as a result.
+    ///
+    /// When this starts clicking, the first click waits until `hotkey` is
+    /// released, so that applications do not see Ctrl+Alt+click.
+    pub fn toggle(&self, hotkey: HotkeyChoice) {
+        self.send(Command::Toggle(hotkey));
     }
 
     /// Updates the click rate. Takes effect on the next scheduled click when
@@ -115,7 +127,7 @@ impl WorkerHandle {
         self.send(Command::SetCps(validate_cps(cps)));
     }
 
-    /// Asks the worker to stop and terminate.
+    /// Asks the worker to stop and terminate. Every later command is ignored.
     pub fn quit(&self) {
         self.send(Command::Quit);
     }
@@ -150,7 +162,7 @@ impl Worker {
         };
         let thread = std::thread::Builder::new()
             .name("sinclicker-worker".to_owned())
-            .spawn(move || worker_loop(source, rx, report, default_cps, send_click))
+            .spawn(move || worker_loop(source, rx, report, default_cps, send_click, hotkey_is_held))
             .expect("failed to spawn the click-scheduler worker thread");
         Worker { handle, thread }
     }
@@ -196,15 +208,18 @@ fn worker_loop(
     report: impl Fn(WorkerEvent),
     default_cps: i32,
     mut send_click: impl FnMut() -> Result<(), WindowsError>,
+    is_held: impl Fn(HotkeyChoice) -> bool,
 ) {
     let mut scheduler = ClickScheduler::new(default_cps);
+    // The hotkey that started clicking, until it has been released.
+    let mut held_hotkey: Option<HotkeyChoice> = None;
 
     loop {
         // Always drain pending commands before firing a due click or blocking,
         // so Stop/Toggle/SetCps/Quit are never starved even if `send_click()`
         // takes longer than the click interval.
         let now = wake.now_micros();
-        if drain_commands(&command_rx, &mut scheduler, now, &report) {
+        if drain_commands(&command_rx, &mut scheduler, &mut held_hotkey, now, &report) {
             break;
         }
 
@@ -218,7 +233,13 @@ fn worker_loop(
             continue;
         }
 
-        let wait = scheduler.wait_us(now);
+        // The first click stays due while the hotkey is held, so it fires as
+        // soon as the hotkey is released.
+        held_hotkey = held_hotkey.filter(|hotkey| is_held(*hotkey));
+        let wait = match held_hotkey {
+            Some(_) => RELEASE_CHECK_MICROS,
+            None => scheduler.wait_us(now),
+        };
         if wait == 0 {
             // A click is due now.
             if let Err(error) = send_click() {
@@ -252,14 +273,15 @@ fn worker_loop(
 fn drain_commands(
     command_rx: &Receiver<Command>,
     scheduler: &mut ClickScheduler,
+    held_hotkey: &mut Option<HotkeyChoice>,
     now: u64,
     report: &impl Fn(WorkerEvent),
 ) -> bool {
     while let Ok(command) = command_rx.try_recv() {
-        let run = match command {
-            Command::Start => true,
-            Command::Stop => false,
-            Command::Toggle => !scheduler.is_running(),
+        let (run, hotkey) = match command {
+            Command::Start => (true, None),
+            Command::Stop => (false, None),
+            Command::Toggle(hotkey) => (!scheduler.is_running(), Some(hotkey)),
             Command::SetCps(value) => {
                 scheduler.set_cps(value, now);
                 continue;
@@ -273,6 +295,7 @@ fn drain_commands(
         if run != scheduler.is_running() {
             if run {
                 scheduler.start(now);
+                *held_hotkey = hotkey;
                 report(WorkerEvent::Started);
             } else {
                 scheduler.stop();
@@ -337,18 +360,13 @@ impl ClickScheduler {
     /// earlier than the deadline already armed, so a rate increase applies
     /// within one new interval; a rate decrease (or a change that would
     /// *delay* the next click) keeps the pending deadline and the new interval
-    /// then applies from [`advance`](Self::advance) onward. A lapsed deadline
-    /// is rescheduled one new interval from now (no burst, as in `advance`).
+    /// then applies from [`advance`](Self::advance) onward. A click that is
+    /// already due stays due.
     pub fn set_cps(&mut self, cps: i32, now: u64) {
         let interval = click_interval_micros(cps);
         self.interval_us = interval;
         if let Some(pending) = self.next_deadline_us.as_mut() {
-            let new_deadline = now.saturating_add(interval);
-            *pending = if now < *pending {
-                (*pending).min(new_deadline)
-            } else {
-                new_deadline
-            };
+            *pending = (*pending).min(now.saturating_add(interval));
         }
     }
 
@@ -390,7 +408,13 @@ impl ClickScheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::DEFAULT_HOTKEY;
     use std::time::Duration;
+
+    /// The hotkey is released by the time the worker looks.
+    fn released(_: HotkeyChoice) -> bool {
+        false
+    }
 
     #[test]
     fn cps_range_and_clamping() {
@@ -557,6 +581,18 @@ mod tests {
     }
 
     #[test]
+    fn a_cps_change_does_not_postpone_a_click_that_is_already_due() {
+        let mut sched = ClickScheduler::new(1);
+        sched.start(0);
+        sched.advance(0); // next deadline 1_000_000
+        sched.set_cps(2, 1_000_000);
+        assert_eq!(sched.wait_us(1_000_000), 0);
+        // Still a single click, then the new interval: no burst.
+        sched.advance(1_000_000);
+        assert_eq!(sched.next_deadline_us(), Some(1_500_000));
+    }
+
+    #[test]
     fn stopping_clears_the_deadline_and_restarting_clicks_immediately() {
         let mut sched = ClickScheduler::new(100);
         sched.start(0);
@@ -657,6 +693,7 @@ mod tests {
                             Ok(())
                         }
                     },
+                    released,
                 )
             })
         };
@@ -717,6 +754,7 @@ mod tests {
                         std::thread::sleep(Duration::from_millis(10));
                         Ok(())
                     },
+                    released,
                 )
             })
         };
@@ -743,6 +781,7 @@ mod tests {
 
         let (tx, rx) = channel();
         let mut sched = ClickScheduler::new(10); // 100 ms interval
+        let mut held = None;
         let events = RefCell::new(Vec::<WorkerEvent>::new());
         let report = |event: WorkerEvent| events.borrow_mut().push(event);
 
@@ -751,7 +790,7 @@ mod tests {
         tx.send(Command::Stop).unwrap();
         tx.send(Command::Start).unwrap();
         tx.send(Command::Start).unwrap();
-        assert!(!drain_commands(&rx, &mut sched, 1_000, &report));
+        assert!(!drain_commands(&rx, &mut sched, &mut held, 1_000, &report));
         assert!(sched.is_running());
         assert_eq!(sched.next_deadline_us(), Some(1_000));
         assert_eq!(*events.borrow(), [WorkerEvent::Started]);
@@ -759,14 +798,16 @@ mod tests {
         // SetCps while running pulls a long pending deadline earlier.
         sched.advance(1_000); // next deadline 101_000
         tx.send(Command::SetCps(100)).unwrap(); // 10 ms interval
-        assert!(!drain_commands(&rx, &mut sched, 11_000, &report));
+        assert!(!drain_commands(&rx, &mut sched, &mut held, 11_000, &report));
         assert_eq!(sched.next_deadline_us(), Some(21_000));
 
         // Toggle flips running -> stopped (duplicate Stop ignored) -> started.
-        tx.send(Command::Toggle).unwrap();
+        tx.send(Command::Toggle(DEFAULT_HOTKEY)).unwrap();
         tx.send(Command::Stop).unwrap();
-        tx.send(Command::Toggle).unwrap();
-        assert!(!drain_commands(&rx, &mut sched, 25_000, &report));
+        assert!(!drain_commands(&rx, &mut sched, &mut held, 24_000, &report));
+        assert_eq!(held, None);
+        tx.send(Command::Toggle(DEFAULT_HOTKEY)).unwrap();
+        assert!(!drain_commands(&rx, &mut sched, &mut held, 25_000, &report));
         assert!(sched.is_running());
         assert_eq!(
             *events.borrow(),
@@ -780,7 +821,7 @@ mod tests {
         // Quit stops clicking, signals exit, and skips any trailing commands.
         tx.send(Command::Quit).unwrap();
         tx.send(Command::Start).unwrap();
-        assert!(drain_commands(&rx, &mut sched, 30_000, &report));
+        assert!(drain_commands(&rx, &mut sched, &mut held, 30_000, &report));
         assert!(!sched.is_running());
         assert_eq!(events.borrow().len(), 3);
     }
@@ -807,13 +848,14 @@ mod tests {
                     let _ = click_tx.send(());
                     Ok(())
                 },
+                released,
             )
         });
 
         let timeout = Duration::from_secs(2);
 
         // Toggle starts clicking and fires the first click immediately.
-        handle.toggle();
+        handle.toggle(DEFAULT_HOTKEY);
         assert_eq!(event_rx.recv_timeout(timeout), Ok(WorkerEvent::Started));
         assert_eq!(click_rx.recv_timeout(timeout), Ok(()));
 
@@ -831,7 +873,7 @@ mod tests {
 
         // Toggle stops clicking (the very next event is Stopped, proving the
         // redundant Start above emitted nothing).
-        handle.toggle();
+        handle.toggle(DEFAULT_HOTKEY);
         assert_eq!(event_rx.recv_timeout(timeout), Ok(WorkerEvent::Stopped));
 
         // Redundant Stop while stopped emits nothing; Quit exits cleanly.
@@ -845,6 +887,60 @@ mod tests {
 
         // Sending after worker exit is a silent no-op.
         handle.start();
-        handle.toggle();
+        handle.toggle(DEFAULT_HOTKEY);
+    }
+
+    #[test]
+    fn a_hotkey_start_clicks_only_once_the_hotkey_is_released() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let source = WakeSource::new();
+        let (tx, rx) = channel();
+        let handle = WorkerHandle {
+            tx,
+            command_event: source.command_event(),
+        };
+        let held = Arc::new(AtomicBool::new(true));
+        let (event_tx, event_rx) = channel();
+        let (click_tx, click_rx) = channel();
+        let thread = {
+            let held = Arc::clone(&held);
+            std::thread::spawn(move || {
+                worker_loop(
+                    source,
+                    rx,
+                    move |e| event_tx.send(e).unwrap(),
+                    1, // a skipped first click would only be retried after 1 s
+                    move || {
+                        click_tx.send(()).unwrap();
+                        Ok(())
+                    },
+                    move |_| held.load(Ordering::SeqCst),
+                )
+            })
+        };
+        let timeout = Duration::from_secs(2);
+        let settle = Duration::from_millis(60);
+
+        // Held: running, but nothing is clicked. Pressing it again stops.
+        handle.toggle(DEFAULT_HOTKEY);
+        assert_eq!(event_rx.recv_timeout(timeout), Ok(WorkerEvent::Started));
+        assert!(click_rx.recv_timeout(settle).is_err());
+        handle.toggle(DEFAULT_HOTKEY);
+        assert_eq!(event_rx.recv_timeout(timeout), Ok(WorkerEvent::Stopped));
+
+        // Released: the first click follows promptly, not one interval later.
+        handle.toggle(DEFAULT_HOTKEY);
+        assert!(click_rx.recv_timeout(settle).is_err());
+        held.store(false, Ordering::SeqCst);
+        assert_eq!(click_rx.recv_timeout(Duration::from_millis(500)), Ok(()));
+        handle.stop();
+
+        // The Start button does not wait for any key.
+        held.store(true, Ordering::SeqCst);
+        handle.start();
+        assert_eq!(click_rx.recv_timeout(Duration::from_millis(500)), Ok(()));
+        handle.quit();
+        thread.join().unwrap();
     }
 }

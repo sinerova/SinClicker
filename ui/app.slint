@@ -216,6 +216,10 @@ component CommandButton {
         }
 
         key-pressed(event) => {
+            // Holding the key down must not switch clicking on and off.
+            if event.repeat {
+                return accept;
+            }
             if (event.text == Key.Space || event.text == Key.Return) && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta {
                 root.clicked();
                 return accept;
@@ -975,6 +979,9 @@ export component MainWindow inherits Window {
     default-font-family: "Segoe UI Variable Text";
     preferred-width: 388px;
     min-width: 368px;
+    // Follow the content: without a maximum the window would grow for the
+    // recording hint or an error but never shrink back.
+    max-height: content.preferred-height;
     background: Fluent.canvas;
 
     in property <bool> running: false;
@@ -1009,7 +1016,7 @@ export component MainWindow inherits Window {
         hotkey-recording-changed(hotkey-recording);
     }
 
-    VerticalLayout {
+    content := VerticalLayout {
         alignment: start;
 
         TitleBar {

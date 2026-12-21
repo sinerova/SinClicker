@@ -27,6 +27,64 @@ const SLINT_NAMED_KEYS: &[(char, VIRTUAL_KEY)] = &[
     ('\u{F730}', VK_PAUSE), ('\u{F731}', VK_SNAPSHOT), ('\u{F735}', VK_APPS),
 ];
 
+/// The numpad keys that Windows treats as different hotkeys from the
+/// main-keyboard keys typing the same character.
+const NUMPAD_KEYS: [VIRTUAL_KEY; 15] = [
+    VK_NUMPAD0,
+    VK_NUMPAD1,
+    VK_NUMPAD2,
+    VK_NUMPAD3,
+    VK_NUMPAD4,
+    VK_NUMPAD5,
+    VK_NUMPAD6,
+    VK_NUMPAD7,
+    VK_NUMPAD8,
+    VK_NUMPAD9,
+    VK_MULTIPLY,
+    VK_ADD,
+    VK_SUBTRACT,
+    VK_DECIMAL,
+    VK_DIVIDE,
+];
+
+/// The virtual key behind a Slint key-press event with this `text`, or `None`
+/// when it cannot be identified. Call it while handling the event, on the
+/// thread that received it.
+///
+/// Slint reports a numpad key only by the character it types (`5`, `*`), so
+/// the numpad is checked first, through the key state Windows keeps for the
+/// message being handled.
+pub fn vk_of_pressed_key(text: &str) -> Option<VIRTUAL_KEY> {
+    let numpad = NUMPAD_KEYS.into_iter().find(|vk| {
+        let state = unsafe {
+            // SAFETY: a plain query of the calling thread's keyboard state.
+            GetKeyState(i32::from(vk.0))
+        };
+        state < 0 // the high bit is set while the key is down
+    });
+    numpad.or_else(|| vk_from_key_text(text))
+}
+
+/// Whether any key of `choice` is physically held down right now.
+pub fn hotkey_is_held(choice: HotkeyChoice) -> bool {
+    [
+        (MOD_CONTROL, VK_CONTROL),
+        (MOD_SHIFT, VK_SHIFT),
+        (MOD_ALT, VK_MENU),
+    ]
+    .into_iter()
+    .filter(|(modifier, _)| choice.modifiers.contains(*modifier))
+    .map(|(_, vk)| vk)
+    .chain([choice.vk])
+    .any(|vk| {
+        let state = unsafe {
+            // SAFETY: a plain query of the system-wide key state.
+            GetAsyncKeyState(i32::from(vk.0))
+        };
+        state < 0 // the high bit is set while the key is down
+    })
+}
+
 /// Resolves the text of a Slint key event to the virtual key that produced
 /// it, or `None` when it cannot be identified.
 ///
@@ -34,7 +92,7 @@ const SLINT_NAMED_KEYS: &[(char, VIRTUAL_KEY)] = &[
 /// up in the active keyboard layout with `VkKeyScanW`, so a shifted or AltGr
 /// character (`!`, `€`) resolves to its physical key (`1`, `E`), and a
 /// non-US layout resolves to the key the user actually pressed.
-pub fn vk_from_key_text(text: &str) -> Option<VIRTUAL_KEY> {
+fn vk_from_key_text(text: &str) -> Option<VIRTUAL_KEY> {
     let mut chars = text.chars();
     let (Some(ch), None) = (chars.next(), chars.next()) else {
         return None;
@@ -134,6 +192,29 @@ mod tests {
         assert_eq!(vk_from_key_text(" "), Some(VK_SPACE));
         assert_eq!(vk_from_key_text(""), None);
         assert_eq!(vk_from_key_text("ab"), None);
+    }
+
+    #[test]
+    fn a_numpad_key_is_not_mistaken_for_the_key_typing_the_same_character() {
+        // Sets this test thread's own keyboard state; no input is sent.
+        let set_down = |down: &[VIRTUAL_KEY]| {
+            let mut state = [0u8; 256];
+            for vk in down {
+                state[usize::from(vk.0)] = 0x80;
+            }
+            unsafe {
+                // SAFETY: `state` is a live 256-byte key-state table.
+                SetKeyboardState(&state)
+            }
+            .unwrap();
+        };
+        set_down(&[VK_CONTROL, VK_NUMPAD5]);
+        assert_eq!(vk_of_pressed_key("5"), Some(VK_NUMPAD5));
+        set_down(&[VK_CONTROL, VK_MULTIPLY]);
+        assert_eq!(vk_of_pressed_key("*"), Some(VK_MULTIPLY));
+        set_down(&[VK_CONTROL, VK_5]);
+        assert_eq!(vk_of_pressed_key("5"), Some(VK_5));
+        set_down(&[]);
     }
 
     #[test]

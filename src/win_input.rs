@@ -4,11 +4,11 @@
 
 use windows::Win32::Foundation::{GetLastError, SetLastError, NO_ERROR, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
-    MOUSE_EVENT_FLAGS,
+    SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, MOUSE_EVENT_FLAGS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowThreadProcessId, WindowFromPoint,
+    GetCursorPos, GetSystemMetrics, GetWindowThreadProcessId, WindowFromPoint, SM_SWAPBUTTON,
 };
 
 /// Number of input events one left-click down/up pair sends.
@@ -49,7 +49,20 @@ pub fn pointer_is_over_own_window() -> bool {
     process_id == std::process::id()
 }
 
-/// Sends one left-button press (down + up) at the current pointer position.
+/// The `SendInput` down/up flags that applications receive as a left click.
+///
+/// The flags name physical buttons. When the user has swapped the mouse
+/// buttons in Windows, the physical left button is a right click, so the
+/// physical right button has to be sent instead.
+fn left_click_flags(buttons_swapped: bool) -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS) {
+    if buttons_swapped {
+        (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
+    } else {
+        (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+    }
+}
+
+/// Sends one left click (down + up) at the current pointer position.
 ///
 /// Both events are sent in a single `SendInput` call so they reach the input
 /// queue together, reducing the chance of a stuck button or interleaving.
@@ -59,9 +72,12 @@ pub fn pointer_is_over_own_window() -> bool {
 /// returning `Err(WindowsError)`. Callers must not report a successful click
 /// when this returns an error.
 pub fn left_mouse_down_up() -> Result<(), WindowsError> {
-    let down = mouse_input(MOUSEEVENTF_LEFTDOWN);
-    let up = mouse_input(MOUSEEVENTF_LEFTUP);
-    let events = [down, up];
+    let buttons_swapped = unsafe {
+        // SAFETY: a plain query of a system setting.
+        GetSystemMetrics(SM_SWAPBUTTON)
+    } != 0;
+    let (down, up) = left_click_flags(buttons_swapped);
+    let events = [mouse_input(down), mouse_input(up)];
 
     // Clear any stale thread error from earlier Win32 calls (such as pointer
     // hit-testing) so `GetLastError` below only reports an error set by
@@ -91,7 +107,7 @@ pub fn left_mouse_down_up() -> Result<(), WindowsError> {
         // could release a physically held button). When `sent > 0` (partial),
         // the down event may have been accepted without its matching up, so
         // send a best-effort release to avoid a stuck button.
-        let released = (sent > 0).then(left_mouse_release);
+        let released = (sent > 0).then(|| release_button(up));
         Err(WindowsError {
             code,
             message: format_failure(sent, released, code),
@@ -99,14 +115,13 @@ pub fn left_mouse_down_up() -> Result<(), WindowsError> {
     }
 }
 
-/// Best-effort: sends a left-button **up** so a down that was already
+/// Best-effort: sends the button **up** event `up` so a down that was already
 /// delivered (while its matching up was not) does not leave the button
 /// pressed. The result is reported best-effort; it is *not* a signal that a
 /// full click succeeded.
-fn left_mouse_release() -> bool {
-    let up = mouse_input(MOUSEEVENTF_LEFTUP);
+fn release_button(up: MOUSE_EVENT_FLAGS) -> bool {
     // SAFETY: same as `left_mouse_down_up`, a single-element `INPUT` slice.
-    let sent = unsafe { SendInput(&[up], core::mem::size_of::<INPUT>() as i32) };
+    let sent = unsafe { SendInput(&[mouse_input(up)], core::mem::size_of::<INPUT>() as i32) };
     sent == 1
 }
 
@@ -160,6 +175,18 @@ pub struct WindowsError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swapped_mouse_buttons_still_produce_a_left_click() {
+        assert_eq!(
+            left_click_flags(false),
+            (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+        );
+        assert_eq!(
+            left_click_flags(true),
+            (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
+        );
+    }
 
     #[test]
     fn failure_message_reports_sent_count_and_release_when_no_error_recorded() {
